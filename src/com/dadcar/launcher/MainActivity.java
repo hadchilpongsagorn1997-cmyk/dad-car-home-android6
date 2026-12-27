@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -28,27 +30,33 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.Calendar;
 import java.util.List;
 
 /**
  * Ultra-lightweight Senior-Friendly Car Home Launcher for 800x480 Android 6.0.1 x86.
- * - Single screen, zero swipe pages, pure black #000000 background, zero heavy effects.
+ * - Single screen, zero swipe pages, zero heavy shaders/blur/animations.
+ * - Embedded grandchildren wallpaper behind Left Main Area with Hero 4-button dock (default)
+ *   so both children's faces stay 100% unobstructed, plus optional 2x2 / 3x2 layouts.
  * - Right control rail (Wi-Fi, Vol+, Vol-, Apps, Sleep/Long-press Settings) for RHD drivers.
- * - Giant 2x2 (default) or 3x2 shortcut grid with crisp vector icons and large Thai labels.
  * - Zero Bluetooth profile/RFCOMM/AudioEffect interference.
  */
 public class MainActivity extends Activity {
 
     private static final int COLOR_BG = 0xFF000000;
-    private static final int COLOR_CARD = 0xFF181D26;
-    private static final int COLOR_CARD_PRESSED = 0xFF283548;
+    private static final int COLOR_CARD_SOLID = 0xFF181D26;
+    private static final int COLOR_CARD_SOLID_PRESSED = 0xFF283548;
+    private static final int COLOR_CARD_GLASS = 0xCC141A24;
+    private static final int COLOR_CARD_GLASS_PRESSED = 0xE6283548;
     private static final int COLOR_BORDER = 0xFF334155;
+    private static final int COLOR_TOPBAR_SOLID = 0xFF0E1218;
+    private static final int COLOR_TOPBAR_GLASS = 0xB80E1218;
     private static final int COLOR_RAIL_BG = 0xFF0E1218;
     private static final int COLOR_RAIL_BTN = 0xFF1A202B;
     private static final int COLOR_RAIL_BTN_PRESSED = 0xFF2C3A50;
     private static final int COLOR_TEXT_MAIN = 0xFFFFFFFF;
-    private static final int COLOR_TEXT_SUB = 0xFFB6C2D4;
+    private static final int COLOR_TEXT_SUB = 0xFFD5DFED;
 
     private static final String[] THAI_DAYS = {
             "", "อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."
@@ -63,9 +71,17 @@ public class MainActivity extends Activity {
     private int railW;
     private int topH;
     private int gap;
-    private int currentGridMode = Prefs.GRID_MODE_4;
+
+    private int currentGridMode = Prefs.GRID_MODE_HERO_4;
+    private int currentBgMode = Prefs.BG_MODE_KIDS;
+    private int currentBgDim = Prefs.BG_DIM_LIGHT;
+    private long currentCustomBgMtime = -1L;
 
     private FrameLayout rootFrame;
+    private ImageView bgImageView;
+    private View bgScrimView;
+    private Bitmap bgBitmap;
+    private LinearLayout topBarView;
     private LinearLayout gridContainer;
     private TextView clockText;
     private TextView dateText;
@@ -119,17 +135,20 @@ public class MainActivity extends Activity {
         if (railW < 92) railW = 92;
         if (railW > 180) railW = 180;
 
-        topH = Math.round(screenH * 0.155f);
-        if (topH < 56) topH = 56;
-        if (topH > 110) topH = 110;
+        topH = Math.round(screenH * 0.142f);
+        if (topH < 52) topH = 52;
+        if (topH > 104) topH = 104;
 
-        gap = Math.max(8, Math.round(screenH * 0.025f));
+        gap = Math.max(8, Math.round(screenH * 0.022f));
 
         currentGridMode = Prefs.getGridMode(this);
+        currentBgMode = Prefs.getBgMode(this);
+        currentBgDim = Prefs.getBgDim(this);
 
         buildRootUi();
         setContentView(rootFrame);
 
+        applyBackground();
         registerReceivers();
         updateClock();
         updateWifiStatus();
@@ -147,11 +166,30 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         applyImmersiveMode();
+
         int newMode = Prefs.getGridMode(this);
-        if (newMode != currentGridMode) {
-            currentGridMode = newMode;
+        int newBg = Prefs.getBgMode(this);
+        int newDim = Prefs.getBgDim(this);
+        File customFile = Prefs.getCustomBgFile(this);
+        long newMtime = customFile.exists() ? customFile.lastModified() : -1L;
+
+        boolean bgChanged = (newBg != currentBgMode)
+                || (newDim != currentBgDim)
+                || (newBg == Prefs.BG_MODE_CUSTOM && newMtime != currentCustomBgMtime);
+        boolean gridChanged = (newMode != currentGridMode) || (newBg != currentBgMode);
+
+        currentGridMode = newMode;
+        currentBgMode = newBg;
+        currentBgDim = newDim;
+
+        if (bgChanged) {
+            applyBackground();
+        }
+        if (gridChanged) {
+            updateTopBarStyle();
             rebuildShortcutGrid();
         }
+
         updateClock();
         updateWifiStatus();
         updateVolumeStatus();
@@ -160,6 +198,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterReceivers();
+        releaseBgBitmap();
         super.onDestroy();
     }
 
@@ -180,7 +219,6 @@ public class MainActivity extends Activity {
         if (appDrawerOverlay != null && appDrawerOverlay.getVisibility() == View.VISIBLE) {
             hideAppDrawer();
         }
-        // Stay on home screen
     }
 
     private void applyImmersiveMode() {
@@ -226,7 +264,7 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // UI Construction (Flat high-contrast design, zero gradients/shadows)
+    // UI Construction (Wallpaper behind left area + flat crisp cards)
     // -------------------------------------------------------------------------
 
     private void buildRootUi() {
@@ -239,15 +277,33 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Left Main Area: Top Clock Bar + Giant Shortcut Grid
+        // Left Area container: wallpaper -> dim scrim -> foreground clock + buttons
+        FrameLayout leftFrame = new FrameLayout(this);
+        leftFrame.setBackgroundColor(COLOR_BG);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        mainRow.addView(leftFrame, leftLp);
+
+        bgImageView = new ImageView(this);
+        bgImageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        leftFrame.addView(bgImageView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        bgScrimView = new View(this);
+        leftFrame.addView(bgScrimView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout leftCol = new LinearLayout(this);
         leftCol.setOrientation(LinearLayout.VERTICAL);
         leftCol.setPadding(gap, gap, gap, gap);
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        mainRow.addView(leftCol, leftLp);
+        leftFrame.addView(leftCol, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        leftCol.addView(buildTopBar(), new LinearLayout.LayoutParams(
+        topBarView = buildTopBar();
+        leftCol.addView(topBarView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, topH));
 
         gridContainer = new LinearLayout(this);
@@ -257,6 +313,7 @@ public class MainActivity extends Activity {
         gridLp.topMargin = gap;
         leftCol.addView(gridContainer, gridLp);
 
+        updateTopBarStyle();
         rebuildShortcutGrid();
 
         // Thin vertical divider separating left area and right control rail
@@ -291,11 +348,10 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
-    private View buildTopBar() {
+    private LinearLayout buildTopBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundDrawable(makeCardDrawable(COLOR_RAIL_BG, COLOR_BORDER, Math.round(screenH * 0.025f), 2));
         int hPad = Math.round(screenW * 0.024f);
         bar.setPadding(hPad, 0, hPad, 0);
 
@@ -320,7 +376,7 @@ public class MainActivity extends Activity {
         statusText = new TextView(this);
         statusText.setTextColor(0xFF38BDF8);
         statusText.setTypeface(Typeface.DEFAULT_BOLD);
-        statusText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.27f);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.28f);
         statusText.setSingleLine(true);
         statusText.setGravity(Gravity.END);
         bar.addView(statusText, new LinearLayout.LayoutParams(
@@ -329,8 +385,68 @@ public class MainActivity extends Activity {
         return bar;
     }
 
+    private void updateTopBarStyle() {
+        if (topBarView == null) return;
+        boolean hasPhoto = (currentBgMode != Prefs.BG_MODE_BLACK);
+        int bg = hasPhoto ? COLOR_TOPBAR_GLASS : COLOR_TOPBAR_SOLID;
+        int stroke = hasPhoto ? 0x88FFFFFF : COLOR_BORDER;
+        topBarView.setBackgroundDrawable(makeCardDrawable(bg, stroke, Math.round(screenH * 0.026f), 2));
+    }
+
     private void rebuildShortcutGrid() {
         gridContainer.removeAllViews();
+        boolean hasPhoto = (currentBgMode != Prefs.BG_MODE_BLACK);
+
+        if (currentGridMode == Prefs.GRID_MODE_HERO_4) {
+            // Leave the open upper-middle window completely clear so both children's faces show cleanly!
+            View openWindow = new View(this);
+            openWindow.setBackgroundColor(Color.TRANSPARENT);
+            gridContainer.addView(openWindow, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.88f));
+
+            LinearLayout dock = new LinearLayout(this);
+            dock.setOrientation(LinearLayout.HORIZONTAL);
+            gridContainer.addView(dock, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.0f));
+
+            int dockGap = Math.max(6, Math.round(gap * 0.72f));
+            addHeroTile(dock, buildDockTile(TileIconView.ICON_MAP, 0xFF22C55E,
+                    "แผนที่", hasPhoto, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchMap(MainActivity.this);
+                        }
+                    }), false, true, dockGap);
+
+            addHeroTile(dock, buildDockTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
+                    "YouTube", hasPhoto, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchYoutubeWeb(MainActivity.this);
+                        }
+                    }), true, true, dockGap);
+
+            addHeroTile(dock, buildDockTile(TileIconView.ICON_BLUETOOTH, 0xFF3B82F6,
+                    "Bluetooth", hasPhoto, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchBluetooth(MainActivity.this);
+                        }
+                    }), true, true, dockGap);
+
+            addHeroTile(dock, buildDockTile(TileIconView.ICON_AUX, 0xFFF59E0B,
+                    "AUX / เพลง", hasPhoto, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
+                                    Prefs.KEY_PKG_AUX, Prefs.AUX_CANDIDATES,
+                                    "ยังไม่ได้ผูกแอป AUX/เพลง กดค้างปุ่มพักจอ")) {
+                                showAppDrawer();
+                            }
+                        }
+                    }), true, false, dockGap);
+            return;
+        }
 
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
@@ -347,9 +463,8 @@ public class MainActivity extends Activity {
         gridContainer.addView(row2, r2Lp);
 
         if (currentGridMode == Prefs.GRID_MODE_6) {
-            // 3x2 Big Buttons
             addTileToRow(row1, buildTile(TileIconView.ICON_MAP, 0xFF22C55E,
-                    "แผนที่", "นำทาง", true, new View.OnClickListener() {
+                    "แผนที่", "นำทาง", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchMap(MainActivity.this);
@@ -357,7 +472,7 @@ public class MainActivity extends Activity {
                     }), false, true);
 
             addTileToRow(row1, buildTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
-                    "YouTube", "เปิดผ่านเว็บ", true, new View.OnClickListener() {
+                    "YouTube", "เปิดผ่านเว็บ", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchYoutubeWeb(MainActivity.this);
@@ -365,7 +480,7 @@ public class MainActivity extends Activity {
                     }), true, true);
 
             addTileToRow(row1, buildTile(TileIconView.ICON_BLUETOOTH, 0xFF3B82F6,
-                    "Bluetooth", "หน้าเดิม", true, new View.OnClickListener() {
+                    "Bluetooth", "หน้าเดิม", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchBluetooth(MainActivity.this);
@@ -373,7 +488,7 @@ public class MainActivity extends Activity {
                     }), true, false);
 
             addTileToRow(row2, buildTile(TileIconView.ICON_AUX, 0xFFF59E0B,
-                    "AUX", "ช่องต่อเสียง", true, new View.OnClickListener() {
+                    "AUX", "ช่องต่อเสียง", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
@@ -385,7 +500,7 @@ public class MainActivity extends Activity {
                     }), false, true);
 
             addTileToRow(row2, buildTile(TileIconView.ICON_MUSIC, 0xFFA855F7,
-                    "เพลง USB", "เล่นไฟล์เพลง", true, new View.OnClickListener() {
+                    "เพลง USB", "เล่นไฟล์เพลง", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
@@ -397,7 +512,7 @@ public class MainActivity extends Activity {
                     }), true, true);
 
             addTileToRow(row2, buildTile(TileIconView.ICON_RADIO, 0xFF06B6D4,
-                    "วิทยุ FM", "เปิดวิทยุรถ", true, new View.OnClickListener() {
+                    "วิทยุ FM", "เปิดวิทยุรถ", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
@@ -408,9 +523,9 @@ public class MainActivity extends Activity {
                         }
                     }), true, false);
         } else {
-            // Default 2x2 Giant Buttons
+            // 2x2 Giant Buttons
             addTileToRow(row1, buildTile(TileIconView.ICON_MAP, 0xFF22C55E,
-                    "แผนที่", "เปิดแอปนำทาง", false, new View.OnClickListener() {
+                    "แผนที่", "เปิดแอปนำทาง", false, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchMap(MainActivity.this);
@@ -418,7 +533,7 @@ public class MainActivity extends Activity {
                     }), false, true);
 
             addTileToRow(row1, buildTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
-                    "YouTube", "เปิดผ่านเว็บ", false, new View.OnClickListener() {
+                    "YouTube", "เปิดผ่านเว็บ", false, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchYoutubeWeb(MainActivity.this);
@@ -426,7 +541,7 @@ public class MainActivity extends Activity {
                     }), true, false);
 
             addTileToRow(row2, buildTile(TileIconView.ICON_BLUETOOTH, 0xFF3B82F6,
-                    "Bluetooth", "หน้าบลูทูธเดิม", false, new View.OnClickListener() {
+                    "Bluetooth", "หน้าบลูทูธเดิม", false, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             AppLoader.launchBluetooth(MainActivity.this);
@@ -434,7 +549,7 @@ public class MainActivity extends Activity {
                     }), false, true);
 
             addTileToRow(row2, buildTile(TileIconView.ICON_AUX, 0xFFF59E0B,
-                    "AUX / เพลง", "สลับ AUX / USB", false, new View.OnClickListener() {
+                    "AUX / เพลง", "สลับ AUX / USB", false, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
@@ -447,6 +562,59 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void addHeroTile(LinearLayout row, View tile, boolean leftMargin, boolean rightMargin, int g) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        if (leftMargin) lp.leftMargin = g / 2;
+        if (rightMargin) lp.rightMargin = g / 2;
+        row.addView(tile, lp);
+    }
+
+    private View buildDockTile(int iconType, int accentColor, String title,
+                               boolean hasPhoto, View.OnClickListener onClick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setClickable(true);
+        card.setFocusable(true);
+        int radius = Math.round(screenH * 0.032f);
+        int normalBg = hasPhoto ? COLOR_CARD_GLASS : COLOR_CARD_SOLID;
+        int pressedBg = hasPhoto ? COLOR_CARD_GLASS_PRESSED : COLOR_CARD_SOLID_PRESSED;
+        card.setBackgroundDrawable(makeButtonBg(normalBg, pressedBg, accentColor, radius, 3));
+        card.setOnClickListener(onClick);
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openSettings();
+                return true;
+            }
+        });
+
+        int availH = screenH - topH - gap * 3;
+        int dockH = Math.round(availH * (1.0f / 2.88f));
+        int iconSize = Math.round(dockH * 0.44f);
+
+        TileIconView icon = new TileIconView(this, iconType, accentColor);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+        iconLp.bottomMargin = Math.max(4, Math.round(dockH * 0.05f));
+        card.addView(icon, iconLp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(COLOR_TEXT_MAIN);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(16f, dockH * 0.19f));
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        int hPad = Math.max(4, Math.round(screenW * 0.008f));
+        titleView.setPadding(hPad, 0, hPad, 0);
+        card.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return card;
+    }
+
     private void addTileToRow(LinearLayout row, View tile, boolean leftMargin, boolean rightMargin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
@@ -456,17 +624,17 @@ public class MainActivity extends Activity {
     }
 
     private View buildTile(int iconType, int accentColor, String title, String subtitle,
-                           boolean compact, View.OnClickListener onClick) {
+                           boolean compact, boolean hasPhoto, View.OnClickListener onClick) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER);
         card.setClickable(true);
         card.setFocusable(true);
         int radius = Math.round(screenH * 0.036f);
-        card.setBackgroundDrawable(makeButtonBg(COLOR_CARD, COLOR_CARD_PRESSED, accentColor, radius, 3));
+        int normalBg = hasPhoto ? 0xB8141A24 : COLOR_CARD_SOLID;
+        int pressedBg = hasPhoto ? 0xDD283548 : COLOR_CARD_SOLID_PRESSED;
+        card.setBackgroundDrawable(makeButtonBg(normalBg, pressedBg, accentColor, radius, 3));
         card.setOnClickListener(onClick);
-
-        // Long-press any main tile also opens Settings for quick binding
         card.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
@@ -520,7 +688,6 @@ public class MainActivity extends Activity {
         int pad = Math.max(6, Math.round(gap * 0.65f));
         rail.setPadding(pad, pad, pad, pad);
 
-        // 1. Wi-Fi Button
         LinearLayout wifiBtn = makeRailButtonShell(pad);
         wifiIconView = new TileIconView(this, TileIconView.ICON_WIFI, 0xFF38BDF8);
         int iconSz = Math.round(Math.min(railW * 0.36f, screenH * 0.082f));
@@ -535,7 +702,6 @@ public class MainActivity extends Activity {
         });
         rail.addView(wifiBtn, makeRailItemLp(pad, false));
 
-        // 2. Volume +
         LinearLayout volUpBtn = makeRailButtonShell(pad);
         volUpBtn.addView(new TileIconView(this, TileIconView.ICON_VOL_UP, COLOR_TEXT_MAIN),
                 new LinearLayout.LayoutParams(iconSz, iconSz));
@@ -548,7 +714,6 @@ public class MainActivity extends Activity {
         });
         rail.addView(volUpBtn, makeRailItemLp(pad, true));
 
-        // 3. Volume -
         LinearLayout volDownBtn = makeRailButtonShell(pad);
         volDownBtn.addView(new TileIconView(this, TileIconView.ICON_VOL_DOWN, COLOR_TEXT_MAIN),
                 new LinearLayout.LayoutParams(iconSz, iconSz));
@@ -561,7 +726,6 @@ public class MainActivity extends Activity {
         });
         rail.addView(volDownBtn, makeRailItemLp(pad, true));
 
-        // 4. All Apps Drawer
         LinearLayout appsBtn = makeRailButtonShell(pad);
         appsBtn.addView(new TileIconView(this, TileIconView.ICON_APPS, 0xFF38BDF8),
                 new LinearLayout.LayoutParams(iconSz, iconSz));
@@ -574,7 +738,6 @@ public class MainActivity extends Activity {
         });
         rail.addView(appsBtn, makeRailItemLp(pad, true));
 
-        // 5. Screen Sleep (tap) / Settings (long-press)
         LinearLayout sleepBtn = makeRailButtonShell(pad);
         sleepBtn.addView(new TileIconView(this, TileIconView.ICON_SLEEP, 0xFFFCA5A5),
                 new LinearLayout.LayoutParams(iconSz, iconSz));
@@ -635,6 +798,110 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
+    // Wallpaper Loading (RGB_565, <=800x480, <1 MB RAM)
+    // -------------------------------------------------------------------------
+
+    private void applyBackground() {
+        if (bgImageView == null || bgScrimView == null) return;
+
+        if (currentBgMode == Prefs.BG_MODE_BLACK) {
+            bgImageView.setImageBitmap(null);
+            releaseBgBitmap();
+            bgImageView.setVisibility(View.GONE);
+            bgScrimView.setVisibility(View.GONE);
+            currentCustomBgMtime = -1L;
+            return;
+        }
+
+        Bitmap nextBmp = null;
+        if (currentBgMode == Prefs.BG_MODE_CUSTOM) {
+            File f = Prefs.getCustomBgFile(this);
+            if (f.exists()) {
+                nextBmp = decodeSampledFile(f.getAbsolutePath(), 800, 480);
+                currentCustomBgMtime = f.lastModified();
+            } else {
+                currentCustomBgMtime = -1L;
+            }
+        } else {
+            currentCustomBgMtime = -1L;
+        }
+
+        if (nextBmp == null) {
+            nextBmp = decodeSampledResource(R.drawable.bg_kids, 800, 480);
+        }
+
+        Bitmap oldBmp = bgBitmap;
+        bgBitmap = nextBmp;
+        bgImageView.setImageBitmap(bgBitmap);
+        bgImageView.setVisibility(bgBitmap != null ? View.VISIBLE : View.GONE);
+        if (oldBmp != null && oldBmp != bgBitmap && !oldBmp.isRecycled()) {
+            oldBmp.recycle();
+        }
+
+        int scrimColor;
+        if (currentBgDim == Prefs.BG_DIM_DARK) {
+            scrimColor = 0x8C000000;
+        } else if (currentBgDim == Prefs.BG_DIM_MEDIUM) {
+            scrimColor = 0x4D000000;
+        } else {
+            scrimColor = 0x10000000;
+        }
+        bgScrimView.setBackgroundColor(scrimColor);
+        bgScrimView.setVisibility(View.VISIBLE);
+    }
+
+    private void releaseBgBitmap() {
+        if (bgBitmap != null && !bgBitmap.isRecycled()) {
+            bgBitmap.recycle();
+        }
+        bgBitmap = null;
+    }
+
+    private Bitmap decodeSampledResource(int resId, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeResource(getResources(), resId, bounds);
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH);
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inDither = true;
+            return BitmapFactory.decodeResource(getResources(), resId, opts);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Bitmap decodeSampledFile(String path, int reqW, int reqH) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(path, bounds);
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqW, reqH);
+            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inDither = true;
+            return BitmapFactory.decodeFile(path, opts);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int calculateInSampleSize(int rawW, int rawH, int reqW, int reqH) {
+        int inSampleSize = 1;
+        if (rawH > reqH || rawW > reqW) {
+            int halfH = rawH / 2;
+            int halfW = rawW / 2;
+            while ((halfH / inSampleSize) >= reqH && (halfW / inSampleSize) >= reqW) {
+                inSampleSize *= 2;
+            }
+        }
+        return inSampleSize;
+    }
+
+    // -------------------------------------------------------------------------
     // App Drawer Overlay (Big 4-column scrollable grid + Settings + Close)
     // -------------------------------------------------------------------------
 
@@ -651,7 +918,6 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Header row
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
@@ -691,7 +957,6 @@ public class MainActivity extends Activity {
         col.addView(hdr, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
 
-        // Scrollable 4-column grid
         ScrollView scroll = new ScrollView(this);
         appDrawerGridContainer = new LinearLayout(this);
         appDrawerGridContainer.setOrientation(LinearLayout.VERTICAL);
@@ -744,7 +1009,7 @@ public class MainActivity extends Activity {
             tile.setGravity(Gravity.CENTER);
             tile.setClickable(true);
             tile.setFocusable(true);
-            tile.setBackgroundDrawable(makeButtonBg(COLOR_CARD, COLOR_CARD_PRESSED, COLOR_BORDER, radius, 2));
+            tile.setBackgroundDrawable(makeButtonBg(COLOR_CARD_SOLID, COLOR_CARD_SOLID_PRESSED, COLOR_BORDER, radius, 2));
             tile.setPadding(8, 8, 8, 8);
             tile.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -781,7 +1046,6 @@ public class MainActivity extends Activity {
             row.addView(tile, tileLp);
         }
 
-        // Fill remaining cells in last row so column widths stay uniform
         int rem = apps.size() % cols;
         if (rem != 0 && row != null) {
             for (int k = rem; k < cols; k++) {
@@ -832,7 +1096,6 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Fallback for FYT/SYU units where MCU owns the hardware volume instead of Android STREAM_MUSIC
         if ((fixed || !changed) && AppLoader.isPackageInstalled(this, "com.syu.ms")) {
             try {
                 Intent i = new Intent(up ? "com.syu.ms.action.VOLUME_UP" : "com.syu.ms.action.VOLUME_DOWN");
@@ -922,10 +1185,6 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Drawable Helpers (Flat solid colors, zero GPU shader cost)
-    // -------------------------------------------------------------------------
 
     private static GradientDrawable makeCardDrawable(int bgColor, int strokeColor, int radiusPx, int strokePx) {
         GradientDrawable d = new GradientDrawable();

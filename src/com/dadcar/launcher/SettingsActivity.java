@@ -5,10 +5,14 @@ import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -25,13 +29,19 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.List;
 
 /**
- * Simple, high-contrast Thai Settings page for binding stock head-unit apps
- * (Bluetooth, AUX, USB Music, Radio, Maps, Browser for YouTube) and inspecting RAM/ROM.
+ * Simple, high-contrast Thai Settings page for layout/wallpaper selection,
+ * binding stock head-unit apps (Bluetooth, AUX, USB Music, Radio, Maps, Browser),
+ * and inspecting RAM/ROM.
  */
 public class SettingsActivity extends Activity {
+
+    private static final int REQ_PICK_BG = 101;
 
     private static final int COLOR_BG = 0xFF0A0D12;
     private static final int COLOR_ROW = 0xFF181D26;
@@ -121,20 +131,56 @@ public class SettingsActivity extends Activity {
         listContainer.removeAllViews();
 
         int mode = Prefs.getGridMode(this);
-        String modeLabel = (mode == Prefs.GRID_MODE_6)
-                ? "6 ปุ่มใหญ่ (3×2): แผนที่ / YouTube / Bluetooth / AUX / เพลง USB / วิทยุ"
-                : "4 ปุ่มยักษ์ (2×2): แผนที่ / YouTube / Bluetooth / AUX-เพลง";
+        String modeLabel;
+        if (mode == Prefs.GRID_MODE_6) {
+            modeLabel = "6 ปุ่มใหญ่ (3×2): แยก AUX / เพลง USB / วิทยุ";
+        } else if (mode == Prefs.GRID_MODE_4) {
+            modeLabel = "4 ปุ่มยักษ์เต็มจอ (2×2)";
+        } else {
+            modeLabel = "โชว์รูปหลานเต็มหน้า + 4 ปุ่มแถวล่าง (แนะนำ)";
+        }
 
-        addSectionHeader("รูปแบบหน้าหลัก");
-        addRow("โหมดปุ่มหน้าแรก (แตะเพื่อสลับ 4 / 6 ปุ่ม)", modeLabel, 0xFF38BDF8,
+        addSectionHeader("รูปแบบและพื้นหลังหน้าจอ");
+        addRow("รูปแบบปุ่มหน้าหลัก", modeLabel, 0xFF38BDF8,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        int next = (Prefs.getGridMode(SettingsActivity.this) == Prefs.GRID_MODE_6)
-                                ? Prefs.GRID_MODE_4 : Prefs.GRID_MODE_6;
-                        Prefs.setGridMode(SettingsActivity.this, next);
-                        AppLoader.toast(SettingsActivity.this,
-                                next == Prefs.GRID_MODE_6 ? "เปลี่ยนเป็น 6 ปุ่มใหญ่แล้ว" : "เปลี่ยนเป็น 4 ปุ่มยักษ์แล้ว");
+                        showLayoutModeDialog();
+                    }
+                });
+
+        int bgMode = Prefs.getBgMode(this);
+        String bgLabel;
+        if (bgMode == Prefs.BG_MODE_BLACK) {
+            bgLabel = "พื้นหลังสีดำล้วน (#000000)";
+        } else if (bgMode == Prefs.BG_MODE_CUSTOM) {
+            bgLabel = "รูปที่เลือกเองจากเครื่อง / แฟลชไดรฟ์";
+        } else {
+            bgLabel = "รูปหลาน (ค่าเริ่มต้น)";
+        }
+        addRow("เปลี่ยนรูปพื้นหลัง", bgLabel, 0xFFF472B6,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showBackgroundPickerDialog();
+                    }
+                });
+
+        int dim = Prefs.getBgDim(this);
+        String dimLabel;
+        if (dim == Prefs.BG_DIM_DARK) {
+            dimLabel = "มืดมาก (เหมาะกับขับกลางคืน)";
+        } else if (dim == Prefs.BG_DIM_MEDIUM) {
+            dimLabel = "มืดนิดหน่อย (สบายตา)";
+        } else {
+            dimLabel = "สว่างใส (ปกติ)";
+        }
+        addRow("ความเข้ม/มืดของพื้นหลัง (ขับกลางคืน)", dimLabel, 0xFFFBBF24,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int next = (Prefs.getBgDim(SettingsActivity.this) + 1) % 3;
+                        Prefs.setBgDim(SettingsActivity.this, next);
                         rebuildRows();
                     }
                 });
@@ -182,6 +228,172 @@ public class SettingsActivity extends Activity {
                         showDeviceInfoDialog();
                     }
                 });
+    }
+
+    private void showLayoutModeDialog() {
+        final String[] options = {
+                "โชว์รูปหลานเต็มหน้า + 4 ปุ่มแถวล่าง (แนะนำ)",
+                "4 ปุ่มยักษ์เต็มจอ (2×2)",
+                "6 ปุ่มใหญ่ (3×2): แยก AUX / เพลง USB / วิทยุ"
+        };
+        final int[] modes = {
+                Prefs.GRID_MODE_HERO_4,
+                Prefs.GRID_MODE_4,
+                Prefs.GRID_MODE_6
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("เลือกรูปแบบปุ่มหน้าหลัก")
+                .setItems(options, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Prefs.setGridMode(SettingsActivity.this, modes[which]);
+                        rebuildRows();
+                    }
+                })
+                .setNegativeButton("ยกเลิก", null)
+                .show();
+    }
+
+    private void showBackgroundPickerDialog() {
+        final String[] options = {
+                "ใช้รูปหลาน (ค่าเริ่มต้น)",
+                "เลือกรูปอื่นจากเครื่อง / แฟลชไดรฟ์",
+                "พื้นหลังสีดำล้วน (#000000)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("เลือกพื้นหลังหน้าจอ")
+                .setItems(options, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            Prefs.setBgMode(SettingsActivity.this, Prefs.BG_MODE_KIDS);
+                            AppLoader.toast(SettingsActivity.this, "ใช้รูปหลานเป็นพื้นหลังแล้ว");
+                            rebuildRows();
+                        } else if (which == 1) {
+                            openImagePicker();
+                        } else {
+                            Prefs.setBgMode(SettingsActivity.this, Prefs.BG_MODE_BLACK);
+                            AppLoader.toast(SettingsActivity.this, "เปลี่ยนเป็นพื้นสีดำแล้ว");
+                            rebuildRows();
+                        }
+                    }
+                })
+                .setNegativeButton("ยกเลิก", null)
+                .show();
+    }
+
+    private void openImagePicker() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(intent, REQ_PICK_BG);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
+            fallback.setType("image/*");
+            startActivityForResult(fallback, REQ_PICK_BG);
+        } catch (Throwable ignored) {
+            AppLoader.toast(this, "ไม่พบตัวเลือกรูปภาพในเครื่อง");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_BG && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final boolean ok = importWallpaperFromUri(uri);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (ok) {
+                                Prefs.setBgMode(SettingsActivity.this, Prefs.BG_MODE_CUSTOM);
+                                AppLoader.toast(SettingsActivity.this, "เปลี่ยนรูปพื้นหลังแล้ว");
+                                rebuildRows();
+                            } else {
+                                AppLoader.toast(SettingsActivity.this, "อ่านไฟล์รูปไม่สำเร็จ กรุณาลองรูปอื่น");
+                            }
+                        }
+                    });
+                }
+            }).start();
+        }
+    }
+
+    private boolean importWallpaperFromUri(Uri uri) {
+        InputStream isBounds = null;
+        InputStream isDecode = null;
+        FileOutputStream fos = null;
+        Bitmap decoded = null;
+        Bitmap scaled = null;
+        try {
+            isBounds = getContentResolver().openInputStream(uri);
+            if (isBounds == null) return false;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeStream(isBounds, null, bounds);
+            isBounds.close();
+            isBounds = null;
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
+
+            int inSampleSize = 1;
+            int maxW = 800;
+            int maxH = 480;
+            while ((bounds.outHeight / (inSampleSize * 2)) >= maxH
+                    && (bounds.outWidth / (inSampleSize * 2)) >= maxW) {
+                inSampleSize *= 2;
+            }
+
+            isDecode = getContentResolver().openInputStream(uri);
+            if (isDecode == null) return false;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = inSampleSize;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            decoded = BitmapFactory.decodeStream(isDecode, null, opts);
+            isDecode.close();
+            isDecode = null;
+            if (decoded == null) return false;
+
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            Bitmap outBmp = decoded;
+            if (w > maxW || h > maxH) {
+                float scale = Math.max(maxW / (float) w, maxH / (float) h);
+                int nw = Math.max(1, Math.round(w * scale));
+                int nh = Math.max(1, Math.round(h * scale));
+                scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);
+                outBmp = scaled;
+            }
+
+            File outFile = Prefs.getCustomBgFile(this);
+            File tmpFile = new File(outFile.getParentFile(), "custom_bg.tmp");
+            fos = new FileOutputStream(tmpFile);
+            boolean compressed = outBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+            fos.flush();
+            fos.close();
+            fos = null;
+            if (!compressed) return false;
+
+            if (outFile.exists()) {
+                outFile.delete();
+            }
+            return tmpFile.renameTo(outFile);
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            try { if (isBounds != null) isBounds.close(); } catch (Throwable ignored) {}
+            try { if (isDecode != null) isDecode.close(); } catch (Throwable ignored) {}
+            try { if (fos != null) fos.close(); } catch (Throwable ignored) {}
+            if (scaled != null && scaled != decoded && !scaled.isRecycled()) scaled.recycle();
+            if (decoded != null && !decoded.isRecycled()) decoded.recycle();
+        }
     }
 
     private void addSectionHeader(String text) {

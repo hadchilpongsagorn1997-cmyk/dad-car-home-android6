@@ -3,6 +3,8 @@ package com.dadcar.launcher;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.io.File;
+
 /**
  * Simple persistent preferences for Car Home Launcher.
  * Compatible with Android 6.0.1 (API 23+).
@@ -12,6 +14,8 @@ public final class Prefs {
     private static final String PREF_NAME = "car_home_prefs";
 
     public static final String KEY_GRID_MODE = "grid_mode";
+    public static final String KEY_BG_MODE = "bg_mode";
+    public static final String KEY_BG_DIM = "bg_dim";
     public static final String KEY_PKG_MAP = "pkg_map";
     public static final String KEY_PKG_BROWSER = "pkg_browser";
     public static final String KEY_YOUTUBE_URL = "youtube_url";
@@ -20,8 +24,21 @@ public final class Prefs {
     public static final String KEY_PKG_USB_MUSIC = "pkg_usb_music";
     public static final String KEY_PKG_RADIO = "pkg_radio";
 
-    public static final int GRID_MODE_4 = 4;
-    public static final int GRID_MODE_6 = 6;
+    // Layout modes
+    public static final int GRID_MODE_HERO_4 = 0; // Default: full kids photo visible + 4 big bottom buttons
+    public static final int GRID_MODE_4 = 4;      // 2x2 giant buttons filling screen
+    public static final int GRID_MODE_6 = 6;      // 3x2 big buttons (adds USB Music & FM Radio)
+
+    // Background modes
+    public static final int BG_MODE_KIDS = 0;   // Default: embedded res/drawable-nodpi/bg_kids.jpg
+    public static final int BG_MODE_CUSTOM = 1; // User-picked wallpaper saved in filesDir/custom_bg.jpg
+    public static final int BG_MODE_BLACK = 2;  // Pure pitch black #000000
+
+    // Background dim levels (for night driving)
+    public static final int BG_DIM_LIGHT = 0;  // Bright & clear
+    public static final int BG_DIM_MEDIUM = 1; // Slightly dimmed
+    public static final int BG_DIM_DARK = 2;   // Dark (night driving)
+
     public static final String DEFAULT_YOUTUBE_URL = "https://m.youtube.com";
 
     // Auto-detection candidate lists (in priority order) for FYT Sofia 3GR & common Android units
@@ -104,13 +121,55 @@ public final class Prefs {
     }
 
     public static int getGridMode(Context ctx) {
-        int mode = sp(ctx).getInt(KEY_GRID_MODE, GRID_MODE_4);
-        return (mode == GRID_MODE_6) ? GRID_MODE_6 : GRID_MODE_4;
+        int mode = sp(ctx).getInt(KEY_GRID_MODE, GRID_MODE_HERO_4);
+        if (mode == GRID_MODE_4 || mode == GRID_MODE_6) {
+            return mode;
+        }
+        return GRID_MODE_HERO_4;
     }
 
     public static void setGridMode(Context ctx, int mode) {
-        int safe = (mode == GRID_MODE_6) ? GRID_MODE_6 : GRID_MODE_4;
+        int safe = GRID_MODE_HERO_4;
+        if (mode == GRID_MODE_4 || mode == GRID_MODE_6) {
+            safe = mode;
+        }
         sp(ctx).edit().putInt(KEY_GRID_MODE, safe).apply();
+    }
+
+    public static int getBgMode(Context ctx) {
+        int mode = sp(ctx).getInt(KEY_BG_MODE, BG_MODE_KIDS);
+        if (mode == BG_MODE_CUSTOM || mode == BG_MODE_BLACK) {
+            return mode;
+        }
+        return BG_MODE_KIDS;
+    }
+
+    public static void setBgMode(Context ctx, int mode) {
+        int safe = BG_MODE_KIDS;
+        if (mode == BG_MODE_CUSTOM || mode == BG_MODE_BLACK) {
+            safe = mode;
+        }
+        sp(ctx).edit().putInt(KEY_BG_MODE, safe).apply();
+    }
+
+    public static int getBgDim(Context ctx) {
+        int dim = sp(ctx).getInt(KEY_BG_DIM, BG_DIM_LIGHT);
+        if (dim == BG_DIM_MEDIUM || dim == BG_DIM_DARK) {
+            return dim;
+        }
+        return BG_DIM_LIGHT;
+    }
+
+    public static void setBgDim(Context ctx, int dim) {
+        int safe = BG_DIM_LIGHT;
+        if (dim == BG_DIM_MEDIUM || dim == BG_DIM_DARK) {
+            safe = dim;
+        }
+        sp(ctx).edit().putInt(KEY_BG_DIM, safe).apply();
+    }
+
+    public static File getCustomBgFile(Context ctx) {
+        return new File(ctx.getApplicationContext().getFilesDir(), "custom_bg.jpg");
     }
 
     public static String getBoundPackage(Context ctx, String key) {
