@@ -1,0 +1,947 @@
+package com.dadcar.launcher;
+
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.media.AudioManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.Calendar;
+import java.util.List;
+
+/**
+ * Ultra-lightweight Senior-Friendly Car Home Launcher for 800x480 Android 6.0.1 x86.
+ * - Single screen, zero swipe pages, pure black #000000 background, zero heavy effects.
+ * - Right control rail (Wi-Fi, Vol+, Vol-, Apps, Sleep/Long-press Settings) for RHD drivers.
+ * - Giant 2x2 (default) or 3x2 shortcut grid with crisp vector icons and large Thai labels.
+ * - Zero Bluetooth profile/RFCOMM/AudioEffect interference.
+ */
+public class MainActivity extends Activity {
+
+    private static final int COLOR_BG = 0xFF000000;
+    private static final int COLOR_CARD = 0xFF181D26;
+    private static final int COLOR_CARD_PRESSED = 0xFF283548;
+    private static final int COLOR_BORDER = 0xFF334155;
+    private static final int COLOR_RAIL_BG = 0xFF0E1218;
+    private static final int COLOR_RAIL_BTN = 0xFF1A202B;
+    private static final int COLOR_RAIL_BTN_PRESSED = 0xFF2C3A50;
+    private static final int COLOR_TEXT_MAIN = 0xFFFFFFFF;
+    private static final int COLOR_TEXT_SUB = 0xFFB6C2D4;
+
+    private static final String[] THAI_DAYS = {
+            "", "อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."
+    };
+    private static final String[] THAI_MONTHS = {
+            "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.",
+            "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."
+    };
+
+    private int screenW = 800;
+    private int screenH = 480;
+    private int railW;
+    private int topH;
+    private int gap;
+    private int currentGridMode = Prefs.GRID_MODE_4;
+
+    private FrameLayout rootFrame;
+    private LinearLayout gridContainer;
+    private TextView clockText;
+    private TextView dateText;
+    private TextView statusText;
+    private TileIconView wifiIconView;
+    private TextView wifiLabelText;
+
+    private FrameLayout appDrawerOverlay;
+    private LinearLayout appDrawerGridContainer;
+    private View sleepOverlay;
+    private boolean isSleeping = false;
+
+    private AudioManager audioManager;
+    private WifiManager wifiManager;
+    private ConnectivityManager connectivityManager;
+    private boolean receiversRegistered = false;
+
+    private final BroadcastReceiver systemReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String act = intent.getAction();
+            if (Intent.ACTION_TIME_TICK.equals(act)
+                    || Intent.ACTION_TIME_CHANGED.equals(act)
+                    || Intent.ACTION_TIMEZONE_CHANGED.equals(act)) {
+                updateClock();
+            } else if (WifiManager.WIFI_STATE_CHANGED_ACTION.equals(act)
+                    || ConnectivityManager.CONNECTIVITY_ACTION.equals(act)) {
+                updateWifiStatus();
+            }
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
+        applyImmersiveMode();
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        screenW = Math.max(dm.widthPixels, 480);
+        screenH = Math.max(dm.heightPixels, 320);
+
+        railW = Math.round(screenW * 0.145f);
+        if (railW < 92) railW = 92;
+        if (railW > 180) railW = 180;
+
+        topH = Math.round(screenH * 0.155f);
+        if (topH < 56) topH = 56;
+        if (topH > 110) topH = 110;
+
+        gap = Math.max(8, Math.round(screenH * 0.025f));
+
+        currentGridMode = Prefs.getGridMode(this);
+
+        buildRootUi();
+        setContentView(rootFrame);
+
+        registerReceivers();
+        updateClock();
+        updateWifiStatus();
+        updateVolumeStatus();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        hideAppDrawer();
+        setSleepMode(false);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        applyImmersiveMode();
+        int newMode = Prefs.getGridMode(this);
+        if (newMode != currentGridMode) {
+            currentGridMode = newMode;
+            rebuildShortcutGrid();
+        }
+        updateClock();
+        updateWifiStatus();
+        updateVolumeStatus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceivers();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyImmersiveMode();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (isSleeping) {
+            setSleepMode(false);
+            return;
+        }
+        if (appDrawerOverlay != null && appDrawerOverlay.getVisibility() == View.VISIBLE) {
+            hideAppDrawer();
+        }
+        // Stay on home screen
+    }
+
+    private void applyImmersiveMode() {
+        try {
+            View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void registerReceivers() {
+        if (receiversRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(Intent.ACTION_TIME_TICK);
+            filter.addAction(Intent.ACTION_TIME_CHANGED);
+            filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+            filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+            filter.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(systemReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(systemReceiver, filter);
+            }
+            receiversRegistered = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void unregisterReceivers() {
+        if (!receiversRegistered) return;
+        try {
+            unregisterReceiver(systemReceiver);
+        } catch (Throwable ignored) {
+        }
+        receiversRegistered = false;
+    }
+
+    // -------------------------------------------------------------------------
+    // UI Construction (Flat high-contrast design, zero gradients/shadows)
+    // -------------------------------------------------------------------------
+
+    private void buildRootUi() {
+        rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(COLOR_BG);
+
+        LinearLayout mainRow = new LinearLayout(this);
+        mainRow.setOrientation(LinearLayout.HORIZONTAL);
+        rootFrame.addView(mainRow, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Left Main Area: Top Clock Bar + Giant Shortcut Grid
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        leftCol.setPadding(gap, gap, gap, gap);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        mainRow.addView(leftCol, leftLp);
+
+        leftCol.addView(buildTopBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, topH));
+
+        gridContainer = new LinearLayout(this);
+        gridContainer.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        gridLp.topMargin = gap;
+        leftCol.addView(gridContainer, gridLp);
+
+        rebuildShortcutGrid();
+
+        // Thin vertical divider separating left area and right control rail
+        View divider = new View(this);
+        divider.setBackgroundColor(COLOR_BORDER);
+        mainRow.addView(divider, new LinearLayout.LayoutParams(
+                2, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Right Control Rail (closest to right-hand-drive driver)
+        mainRow.addView(buildRightRail(), new LinearLayout.LayoutParams(
+                railW, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // App Drawer Overlay (hidden by default)
+        buildAppDrawerOverlay();
+        rootFrame.addView(appDrawerOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Screen Sleep / Blackout Overlay (hidden by default)
+        sleepOverlay = new View(this);
+        sleepOverlay.setBackgroundColor(Color.BLACK);
+        sleepOverlay.setVisibility(View.GONE);
+        sleepOverlay.setClickable(true);
+        sleepOverlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setSleepMode(false);
+            }
+        });
+        rootFrame.addView(sleepOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundDrawable(makeCardDrawable(COLOR_RAIL_BG, COLOR_BORDER, Math.round(screenH * 0.025f), 2));
+        int hPad = Math.round(screenW * 0.024f);
+        bar.setPadding(hPad, 0, hPad, 0);
+
+        clockText = new TextView(this);
+        clockText.setTextColor(COLOR_TEXT_MAIN);
+        clockText.setTypeface(Typeface.DEFAULT_BOLD);
+        clockText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.56f);
+        clockText.setSingleLine(true);
+        bar.addView(clockText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        dateText = new TextView(this);
+        dateText.setTextColor(COLOR_TEXT_SUB);
+        dateText.setTypeface(Typeface.DEFAULT_BOLD);
+        dateText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.30f);
+        dateText.setSingleLine(true);
+        LinearLayout.LayoutParams dateLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dateLp.leftMargin = Math.round(screenW * 0.022f);
+        bar.addView(dateText, dateLp);
+
+        statusText = new TextView(this);
+        statusText.setTextColor(0xFF38BDF8);
+        statusText.setTypeface(Typeface.DEFAULT_BOLD);
+        statusText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.27f);
+        statusText.setSingleLine(true);
+        statusText.setGravity(Gravity.END);
+        bar.addView(statusText, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        return bar;
+    }
+
+    private void rebuildShortcutGrid() {
+        gridContainer.removeAllViews();
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        r1Lp.bottomMargin = gap / 2;
+        gridContainer.addView(row1, r1Lp);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        r2Lp.topMargin = gap / 2;
+        gridContainer.addView(row2, r2Lp);
+
+        if (currentGridMode == Prefs.GRID_MODE_6) {
+            // 3x2 Big Buttons
+            addTileToRow(row1, buildTile(TileIconView.ICON_MAP, 0xFF22C55E,
+                    "แผนที่", "นำทาง", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchMap(MainActivity.this);
+                        }
+                    }), false, true);
+
+            addTileToRow(row1, buildTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
+                    "YouTube", "เปิดผ่านเว็บ", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchYoutubeWeb(MainActivity.this);
+                        }
+                    }), true, true);
+
+            addTileToRow(row1, buildTile(TileIconView.ICON_BLUETOOTH, 0xFF3B82F6,
+                    "Bluetooth", "หน้าเดิม", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchBluetooth(MainActivity.this);
+                        }
+                    }), true, false);
+
+            addTileToRow(row2, buildTile(TileIconView.ICON_AUX, 0xFFF59E0B,
+                    "AUX", "ช่องต่อเสียง", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
+                                    Prefs.KEY_PKG_AUX, Prefs.AUX_ONLY_CANDIDATES,
+                                    "ยังไม่ได้ผูกแอป AUX กดค้างปุ่มพักจอ")) {
+                                showAppDrawer();
+                            }
+                        }
+                    }), false, true);
+
+            addTileToRow(row2, buildTile(TileIconView.ICON_MUSIC, 0xFFA855F7,
+                    "เพลง USB", "เล่นไฟล์เพลง", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
+                                    Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES,
+                                    "ยังไม่ได้ผูกแอปเพลง USB กดค้างปุ่มพักจอ")) {
+                                showAppDrawer();
+                            }
+                        }
+                    }), true, true);
+
+            addTileToRow(row2, buildTile(TileIconView.ICON_RADIO, 0xFF06B6D4,
+                    "วิทยุ FM", "เปิดวิทยุรถ", true, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
+                                    Prefs.KEY_PKG_RADIO, Prefs.RADIO_CANDIDATES,
+                                    "ยังไม่ได้ผูกแอปวิทยุ FM กดค้างปุ่มพักจอ")) {
+                                showAppDrawer();
+                            }
+                        }
+                    }), true, false);
+        } else {
+            // Default 2x2 Giant Buttons
+            addTileToRow(row1, buildTile(TileIconView.ICON_MAP, 0xFF22C55E,
+                    "แผนที่", "เปิดแอปนำทาง", false, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchMap(MainActivity.this);
+                        }
+                    }), false, true);
+
+            addTileToRow(row1, buildTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
+                    "YouTube", "เปิดผ่านเว็บ", false, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchYoutubeWeb(MainActivity.this);
+                        }
+                    }), true, false);
+
+            addTileToRow(row2, buildTile(TileIconView.ICON_BLUETOOTH, 0xFF3B82F6,
+                    "Bluetooth", "หน้าบลูทูธเดิม", false, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            AppLoader.launchBluetooth(MainActivity.this);
+                        }
+                    }), false, true);
+
+            addTileToRow(row2, buildTile(TileIconView.ICON_AUX, 0xFFF59E0B,
+                    "AUX / เพลง", "สลับ AUX / USB", false, new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
+                                    Prefs.KEY_PKG_AUX, Prefs.AUX_CANDIDATES,
+                                    "ยังไม่ได้ผูกแอป AUX/เพลง กดค้างปุ่มพักจอ")) {
+                                showAppDrawer();
+                            }
+                        }
+                    }), true, false);
+        }
+    }
+
+    private void addTileToRow(LinearLayout row, View tile, boolean leftMargin, boolean rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        if (leftMargin) lp.leftMargin = gap / 2;
+        if (rightMargin) lp.rightMargin = gap / 2;
+        row.addView(tile, lp);
+    }
+
+    private View buildTile(int iconType, int accentColor, String title, String subtitle,
+                           boolean compact, View.OnClickListener onClick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setClickable(true);
+        card.setFocusable(true);
+        int radius = Math.round(screenH * 0.036f);
+        card.setBackgroundDrawable(makeButtonBg(COLOR_CARD, COLOR_CARD_PRESSED, accentColor, radius, 3));
+        card.setOnClickListener(onClick);
+
+        // Long-press any main tile also opens Settings for quick binding
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openSettings();
+                return true;
+            }
+        });
+
+        int availH = screenH - topH - gap * 3;
+        int tileH = availH / 2;
+        int iconSize = Math.round(tileH * (compact ? 0.36f : 0.40f));
+
+        TileIconView icon = new TileIconView(this, iconType, accentColor);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+        iconLp.bottomMargin = Math.round(tileH * 0.05f);
+        card.addView(icon, iconLp);
+
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextColor(COLOR_TEXT_MAIN);
+        titleView.setTypeface(Typeface.DEFAULT_BOLD);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_PX, tileH * (compact ? 0.165f : 0.195f));
+        titleView.setGravity(Gravity.CENTER);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        int hPad = Math.max(6, Math.round(screenW * 0.01f));
+        titleView.setPadding(hPad, 0, hPad, 0);
+        card.addView(titleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView subView = new TextView(this);
+        subView.setText(subtitle);
+        subView.setTextColor(COLOR_TEXT_SUB);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_PX, tileH * (compact ? 0.095f : 0.11f));
+        subView.setGravity(Gravity.CENTER);
+        subView.setSingleLine(true);
+        subView.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = Math.max(2, Math.round(tileH * 0.02f));
+        subView.setPadding(hPad, 0, hPad, 0);
+        card.addView(subView, subLp);
+
+        return card;
+    }
+
+    private View buildRightRail() {
+        LinearLayout rail = new LinearLayout(this);
+        rail.setOrientation(LinearLayout.VERTICAL);
+        rail.setBackgroundColor(COLOR_RAIL_BG);
+        int pad = Math.max(6, Math.round(gap * 0.65f));
+        rail.setPadding(pad, pad, pad, pad);
+
+        // 1. Wi-Fi Button
+        LinearLayout wifiBtn = makeRailButtonShell(pad);
+        wifiIconView = new TileIconView(this, TileIconView.ICON_WIFI, 0xFF38BDF8);
+        int iconSz = Math.round(Math.min(railW * 0.36f, screenH * 0.082f));
+        wifiBtn.addView(wifiIconView, new LinearLayout.LayoutParams(iconSz, iconSz));
+        wifiLabelText = makeRailLabel("Wi-Fi");
+        wifiBtn.addView(wifiLabelText, makeRailLabelLp());
+        wifiBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                AppLoader.openWifiSettings(MainActivity.this);
+            }
+        });
+        rail.addView(wifiBtn, makeRailItemLp(pad, false));
+
+        // 2. Volume +
+        LinearLayout volUpBtn = makeRailButtonShell(pad);
+        volUpBtn.addView(new TileIconView(this, TileIconView.ICON_VOL_UP, COLOR_TEXT_MAIN),
+                new LinearLayout.LayoutParams(iconSz, iconSz));
+        volUpBtn.addView(makeRailLabel("ดังขึ้น"), makeRailLabelLp());
+        volUpBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                adjustVolume(true);
+            }
+        });
+        rail.addView(volUpBtn, makeRailItemLp(pad, true));
+
+        // 3. Volume -
+        LinearLayout volDownBtn = makeRailButtonShell(pad);
+        volDownBtn.addView(new TileIconView(this, TileIconView.ICON_VOL_DOWN, COLOR_TEXT_MAIN),
+                new LinearLayout.LayoutParams(iconSz, iconSz));
+        volDownBtn.addView(makeRailLabel("เบาลง"), makeRailLabelLp());
+        volDownBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                adjustVolume(false);
+            }
+        });
+        rail.addView(volDownBtn, makeRailItemLp(pad, true));
+
+        // 4. All Apps Drawer
+        LinearLayout appsBtn = makeRailButtonShell(pad);
+        appsBtn.addView(new TileIconView(this, TileIconView.ICON_APPS, 0xFF38BDF8),
+                new LinearLayout.LayoutParams(iconSz, iconSz));
+        appsBtn.addView(makeRailLabel("แอป"), makeRailLabelLp());
+        appsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAppDrawer();
+            }
+        });
+        rail.addView(appsBtn, makeRailItemLp(pad, true));
+
+        // 5. Screen Sleep (tap) / Settings (long-press)
+        LinearLayout sleepBtn = makeRailButtonShell(pad);
+        sleepBtn.addView(new TileIconView(this, TileIconView.ICON_SLEEP, 0xFFFCA5A5),
+                new LinearLayout.LayoutParams(iconSz, iconSz));
+        sleepBtn.addView(makeRailLabel("พักจอ"), makeRailLabelLp());
+        sleepBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setSleepMode(true);
+            }
+        });
+        sleepBtn.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                openSettings();
+                return true;
+            }
+        });
+        rail.addView(sleepBtn, makeRailItemLp(pad, true));
+
+        return rail;
+    }
+
+    private LinearLayout makeRailButtonShell(int pad) {
+        LinearLayout btn = new LinearLayout(this);
+        btn.setOrientation(LinearLayout.VERTICAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        int radius = Math.round(screenH * 0.024f);
+        btn.setBackgroundDrawable(makeButtonBg(COLOR_RAIL_BTN, COLOR_RAIL_BTN_PRESSED, COLOR_BORDER, radius, 2));
+        btn.setPadding(2, pad / 2, 2, pad / 2);
+        return btn;
+    }
+
+    private TextView makeRailLabel(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(COLOR_TEXT_MAIN);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(12f, railW * 0.145f));
+        tv.setGravity(Gravity.CENTER);
+        tv.setSingleLine(true);
+        return tv;
+    }
+
+    private LinearLayout.LayoutParams makeRailLabelLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Math.max(2, Math.round(screenH * 0.008f));
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams makeRailItemLp(int pad, boolean topGap) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        if (topGap) lp.topMargin = pad;
+        return lp;
+    }
+
+    // -------------------------------------------------------------------------
+    // App Drawer Overlay (Big 4-column scrollable grid + Settings + Close)
+    // -------------------------------------------------------------------------
+
+    private void buildAppDrawerOverlay() {
+        appDrawerOverlay = new FrameLayout(this);
+        appDrawerOverlay.setBackgroundColor(0xFF0A0D12);
+        appDrawerOverlay.setVisibility(View.GONE);
+        appDrawerOverlay.setClickable(true);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(gap, gap, gap, gap);
+        appDrawerOverlay.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Header row
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        int hdrH = Math.max(56, Math.round(screenH * 0.135f));
+
+        TextView title = new TextView(this);
+        title.setText("แอปทั้งหมด");
+        title.setTextColor(COLOR_TEXT_MAIN);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, hdrH * 0.42f);
+        hdr.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView settingsBtn = makeHeaderActionBtn("ตั้งค่า", 0xFF1D4ED8, 0xFF2563EB, hdrH);
+        settingsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideAppDrawer();
+                openSettings();
+            }
+        });
+        LinearLayout.LayoutParams setLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(hdrH * 0.82f));
+        setLp.rightMargin = gap;
+        hdr.addView(settingsBtn, setLp);
+
+        TextView closeBtn = makeHeaderActionBtn("ปิด", 0xFF334155, 0xFF475569, hdrH);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideAppDrawer();
+            }
+        });
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(hdrH * 0.82f)));
+
+        col.addView(hdr, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
+
+        // Scrollable 4-column grid
+        ScrollView scroll = new ScrollView(this);
+        appDrawerGridContainer = new LinearLayout(this);
+        appDrawerGridContainer.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(appDrawerGridContainer, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        scrollLp.topMargin = gap;
+        col.addView(scroll, scrollLp);
+    }
+
+    private TextView makeHeaderActionBtn(String text, int bg, int bgPressed, int hdrH) {
+        TextView btn = new TextView(this);
+        btn.setText(text);
+        btn.setTextColor(Color.WHITE);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, hdrH * 0.34f);
+        btn.setGravity(Gravity.CENTER);
+        int hPad = Math.max(20, Math.round(screenW * 0.032f));
+        btn.setPadding(hPad, 0, hPad, 0);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setBackgroundDrawable(makeButtonBg(bg, bgPressed, 0xFF94A3B8, Math.round(hdrH * 0.22f), 2));
+        return btn;
+    }
+
+    private void showAppDrawer() {
+        appDrawerGridContainer.removeAllViews();
+        final List<AppLoader.AppItem> apps = AppLoader.loadInstalledApps(this, true);
+        final int cols = 4;
+        int cellH = Math.max(96, Math.round(screenH * 0.27f));
+        int iconSz = Math.round(cellH * 0.48f);
+        int radius = Math.round(screenH * 0.025f);
+
+        LinearLayout row = null;
+        for (int i = 0; i < apps.size(); i++) {
+            final AppLoader.AppItem item = apps.get(i);
+            if (i % cols == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, cellH);
+                rowLp.bottomMargin = gap;
+                appDrawerGridContainer.addView(row, rowLp);
+            }
+
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setClickable(true);
+            tile.setFocusable(true);
+            tile.setBackgroundDrawable(makeButtonBg(COLOR_CARD, COLOR_CARD_PRESSED, COLOR_BORDER, radius, 2));
+            tile.setPadding(8, 8, 8, 8);
+            tile.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    hideAppDrawer();
+                    AppLoader.launchPackage(MainActivity.this, item.packageName);
+                }
+            });
+
+            ImageView iv = new ImageView(this);
+            if (item.icon != null) {
+                iv.setImageDrawable(item.icon);
+            }
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            tile.addView(iv, new LinearLayout.LayoutParams(iconSz, iconSz));
+
+            TextView tv = new TextView(this);
+            tv.setText(item.label);
+            tv.setTextColor(COLOR_TEXT_MAIN);
+            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14f, cellH * 0.145f));
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams tvLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tvLp.topMargin = Math.max(4, Math.round(cellH * 0.06f));
+            tile.addView(tv, tvLp);
+
+            LinearLayout.LayoutParams tileLp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+            if (i % cols != 0) tileLp.leftMargin = gap / 2;
+            if (i % cols != cols - 1) tileLp.rightMargin = gap / 2;
+            row.addView(tile, tileLp);
+        }
+
+        // Fill remaining cells in last row so column widths stay uniform
+        int rem = apps.size() % cols;
+        if (rem != 0 && row != null) {
+            for (int k = rem; k < cols; k++) {
+                View spacer = new View(this);
+                LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+                if (k != 0) spLp.leftMargin = gap / 2;
+                if (k != cols - 1) spLp.rightMargin = gap / 2;
+                row.addView(spacer, spLp);
+            }
+        }
+
+        appDrawerOverlay.setVisibility(View.VISIBLE);
+    }
+
+    private void hideAppDrawer() {
+        if (appDrawerOverlay != null) {
+            appDrawerOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    private void openSettings() {
+        try {
+            Intent i = new Intent(this, SettingsActivity.class);
+            startActivity(i);
+        } catch (Throwable ignored) {
+            AppLoader.toast(this, "เปิดหน้าตั้งค่าไม่สำเร็จ");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // System Controls: Volume, Wi-Fi Status, Clock, Screen Sleep
+    // -------------------------------------------------------------------------
+
+    private void adjustVolume(boolean up) {
+        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+        boolean changed = false;
+        boolean fixed = false;
+
+        if (audioManager != null) {
+            try {
+                fixed = audioManager.isVolumeFixed();
+                int before = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                int after = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                changed = (after != before);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // Fallback for FYT/SYU units where MCU owns the hardware volume instead of Android STREAM_MUSIC
+        if ((fixed || !changed) && AppLoader.isPackageInstalled(this, "com.syu.ms")) {
+            try {
+                Intent i = new Intent(up ? "com.syu.ms.action.VOLUME_UP" : "com.syu.ms.action.VOLUME_DOWN");
+                sendBroadcast(i);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        updateVolumeStatus();
+    }
+
+    private void updateVolumeStatus() {
+        if (statusText == null || audioManager == null) return;
+        try {
+            int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            int pct = Math.round(cur * 100f / max);
+            statusText.setText("เสียง " + pct + "%");
+        } catch (Throwable ignored) {
+            statusText.setText("");
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void updateWifiStatus() {
+        boolean connected = false;
+        boolean enabled = false;
+        try {
+            if (wifiManager != null) {
+                enabled = wifiManager.isWifiEnabled();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        if (enabled && connectivityManager != null) {
+            try {
+                NetworkInfo ni = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+                if (ni != null && ni.isConnected()) {
+                    connected = true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (wifiIconView != null) {
+            wifiIconView.setWifiConnected(connected);
+        }
+        if (wifiLabelText != null) {
+            wifiLabelText.setText(connected ? "Wi-Fi ต่ออยู่" : "Wi-Fi");
+            wifiLabelText.setTextColor(connected ? 0xFF38BDF8 : 0xFF9CA3AF);
+        }
+    }
+
+    private void updateClock() {
+        if (clockText == null || dateText == null) return;
+        Calendar cal = Calendar.getInstance();
+        int h = cal.get(Calendar.HOUR_OF_DAY);
+        int m = cal.get(Calendar.MINUTE);
+        String hh = (h < 10 ? "0" : "") + h;
+        String mm = (m < 10 ? "0" : "") + m;
+        clockText.setText(hh + ":" + mm);
+
+        int dow = cal.get(Calendar.DAY_OF_WEEK);
+        int day = cal.get(Calendar.DAY_OF_MONTH);
+        int mon = cal.get(Calendar.MONTH);
+        String dayName = (dow >= 1 && dow <= 7) ? THAI_DAYS[dow] : "";
+        String monName = (mon >= 0 && mon <= 11) ? THAI_MONTHS[mon] : "";
+        dateText.setText(dayName + " " + day + " " + monName);
+    }
+
+    private void setSleepMode(boolean sleep) {
+        isSleeping = sleep;
+        if (sleepOverlay != null) {
+            sleepOverlay.setVisibility(sleep ? View.VISIBLE : View.GONE);
+        }
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (sleep) {
+                lp.screenBrightness = 0.01f;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            getWindow().setAttributes(lp);
+            applyImmersiveMode();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Drawable Helpers (Flat solid colors, zero GPU shader cost)
+    // -------------------------------------------------------------------------
+
+    private static GradientDrawable makeCardDrawable(int bgColor, int strokeColor, int radiusPx, int strokePx) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(bgColor);
+        d.setCornerRadius(radiusPx);
+        d.setStroke(strokePx, strokeColor);
+        return d;
+    }
+
+    private static StateListDrawable makeButtonBg(int normalColor, int pressedColor,
+                                                  int strokeColor, int radiusPx, int strokePx) {
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed},
+                makeCardDrawable(pressedColor, strokeColor, radiusPx, strokePx));
+        sld.addState(new int[]{},
+                makeCardDrawable(normalColor, strokeColor, radiusPx, strokePx));
+        return sld;
+    }
+}
