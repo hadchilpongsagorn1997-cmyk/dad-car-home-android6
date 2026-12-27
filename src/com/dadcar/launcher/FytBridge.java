@@ -52,6 +52,7 @@ public final class FytBridge implements ServiceConnection {
     private static final int SOUND_U_MUTE = 3;
     private static final int SOUND_VOL_UP = -1;
     private static final int SOUND_VOL_DOWN = -2;
+    private static final int SOUND_VOL_MUTE_SWITCH = -5;
     private static final int[] SOUND_CODES = {SOUND_U_VOL, SOUND_U_MUTE};
 
     // BT module update codes
@@ -238,6 +239,13 @@ public final class FytBridge implements ServiceConnection {
         IBinder m = modSound;
         if (m == null) return false;
         return sendCmd(m, SOUND_C_VOL, new int[]{up ? SOUND_VOL_UP : SOUND_VOL_DOWN});
+    }
+
+    /** Toggles hardware MCU mute via MODULE_SOUND (C_VOL=0, -5=VOL_MUTE_SWITCH). */
+    public boolean toggleMcuMute() {
+        IBinder m = modSound;
+        if (m == null) return false;
+        return sendCmd(m, SOUND_C_VOL, new int[]{SOUND_VOL_MUTE_SWITCH});
     }
 
     /** Switches MCU active audio source straight to Bluetooth Music (3) without leaving home screen. */

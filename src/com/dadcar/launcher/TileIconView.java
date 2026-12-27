@@ -29,6 +29,7 @@ public class TileIconView extends View {
     public static final int ICON_PREV = 13;
     public static final int ICON_PLAY_PAUSE = 14;
     public static final int ICON_NEXT = 15;
+    public static final int ICON_MUTE = 16;
 
     private int iconType;
     private int iconColor = Color.WHITE;
@@ -125,6 +126,9 @@ public class TileIconView extends View {
                 break;
             case ICON_NEXT:
                 drawNextTrack(canvas, cx, cy, r);
+                break;
+            case ICON_MUTE:
+                drawMute(canvas, cx, cy, r, sw);
                 break;
             default:
                 break;
@@ -360,5 +364,24 @@ public class TileIconView extends View {
         c.drawRoundRect(rect, cr, cr, fillPaint);
         rect.set(cx + r * 0.58f, cy - h * 0.92f, cx + r * 0.58f + bw, cy + h * 0.92f);
         c.drawRoundRect(rect, cr, cr, fillPaint);
+    }
+
+    private void drawMute(Canvas c, float cx, float cy, float r, float sw) {
+        // Speaker cone on left
+        path.moveTo(cx - r * 0.88f, cy - r * 0.28f);
+        path.lineTo(cx - r * 0.48f, cy - r * 0.28f);
+        path.lineTo(cx - r * 0.04f, cy - r * 0.70f);
+        path.lineTo(cx - r * 0.04f, cy + r * 0.70f);
+        path.lineTo(cx - r * 0.48f, cy + r * 0.28f);
+        path.lineTo(cx - r * 0.88f, cy + r * 0.28f);
+        path.close();
+        c.drawPath(path, fillPaint);
+
+        // X cross on right
+        strokePaint.setStrokeWidth(sw * 1.15f);
+        float mx = cx + r * 0.48f;
+        float arm = r * 0.30f;
+        c.drawLine(mx - arm, cy - arm, mx + arm, cy + arm, strokePaint);
+        c.drawLine(mx + arm, cy - arm, mx - arm, cy + arm, strokePaint);
     }
 }

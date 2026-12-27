@@ -62,7 +62,10 @@ public final class UsbMusicPlayer {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
 
+    private final List<Track> allTracks = new ArrayList<Track>();
     private final List<Track> tracks = new ArrayList<Track>();
+    private final List<String> folders = new ArrayList<String>();
+    private String selectedFolder = ""; // "" = all folders
     private MediaPlayer player;
     private int currentIndex = -1;
     private boolean playing = false;
@@ -90,6 +93,66 @@ public final class UsbMusicPlayer {
 
     public List<Track> getTracks() {
         return tracks;
+    }
+
+    public List<String> getFolders() {
+        return folders;
+    }
+
+    public int getAllTrackCount() {
+        return allTracks.size();
+    }
+
+    public int getFolderTrackCount(String folder) {
+        if (folder == null || folder.isEmpty()) return allTracks.size();
+        int count = 0;
+        for (int i = 0; i < allTracks.size(); i++) {
+            if (folder.equals(allTracks.get(i).folder)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    public String getSelectedFolder() {
+        return selectedFolder;
+    }
+
+    public void setSelectedFolder(String folder) {
+        String next = (folder != null) ? folder : "";
+        if (next.equals(selectedFolder)) return;
+        String activePath = (getCurrentTrack() != null)
+                ? getCurrentTrack().path
+                : Prefs.getUsbLastPath(appCtx);
+        selectedFolder = next;
+        applyFolderFilter(activePath);
+        if (listener != null) {
+            String note = tracks.isEmpty()
+                    ? "ไม่มีเพลงในโฟลเดอร์นี้"
+                    : (selectedFolder.isEmpty()
+                            ? "ทั้งหมด " + tracks.size() + " เพลง"
+                            : selectedFolder + " • " + tracks.size() + " เพลง");
+            listener.onTracksScanned(tracks, note);
+        }
+    }
+
+    private void applyFolderFilter(String activePath) {
+        tracks.clear();
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (selectedFolder.isEmpty() || selectedFolder.equals(t.folder)) {
+                tracks.add(t);
+            }
+        }
+        currentIndex = -1;
+        if (activePath != null && !activePath.isEmpty()) {
+            for (int i = 0; i < tracks.size(); i++) {
+                if (activePath.equals(tracks.get(i).path)) {
+                    currentIndex = i;
+                    break;
+                }
+            }
+        }
     }
 
     public int getCurrentIndex() {
@@ -176,18 +239,24 @@ public final class UsbMusicPlayer {
                                 ? getCurrentTrack().path
                                 : Prefs.getUsbLastPath(appCtx);
 
-                        tracks.clear();
-                        tracks.addAll(found);
+                        allTracks.clear();
+                        allTracks.addAll(found);
 
-                        currentIndex = -1;
-                        if (activePath != null && !activePath.isEmpty()) {
-                            for (int i = 0; i < tracks.size(); i++) {
-                                if (activePath.equals(tracks.get(i).path)) {
-                                    currentIndex = i;
-                                    break;
-                                }
+                        folders.clear();
+                        Set<String> seenFolders = new HashSet<String>();
+                        for (int i = 0; i < allTracks.size(); i++) {
+                            String fld = allTracks.get(i).folder;
+                            if (fld != null && !fld.isEmpty() && seenFolders.add(fld)) {
+                                folders.add(fld);
                             }
                         }
+                        Collections.sort(folders, String.CASE_INSENSITIVE_ORDER);
+
+                        if (!selectedFolder.isEmpty() && !seenFolders.contains(selectedFolder)) {
+                            selectedFolder = "";
+                        }
+
+                        applyFolderFilter(activePath);
 
                         if (listener != null) {
                             listener.onTracksScanned(tracks, note);

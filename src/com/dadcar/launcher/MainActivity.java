@@ -32,6 +32,7 @@ import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -87,6 +88,9 @@ public class MainActivity extends Activity {
     private int currentGridMode = Prefs.GRID_MODE_HERO_4;
     private int currentBgMode = Prefs.BG_MODE_KIDS;
     private int currentBgDim = Prefs.BG_DIM_LIGHT;
+    private boolean currentAutoNight = true;
+    private boolean currentNightActive = false;
+    private boolean currentMuted = false;
     private long currentCustomBgMtime = -1L;
 
     private String activeSource = ""; // "bt", "usb", "radio", ""
@@ -103,6 +107,8 @@ public class MainActivity extends Activity {
     private TextView volumeText;
     private TextView sourceBadgeText;
     private TextView mediaTitleText;
+    private FrameLayout muteBtnFrame;
+    private TileIconView muteIconView;
     private TileIconView wifiIconView;
     private TextView wifiLabelText;
 
@@ -120,6 +126,8 @@ public class MainActivity extends Activity {
     private FrameLayout usbOverlay;
     private TextView usbHeaderTitle;
     private TextView usbShuffleBtn;
+    private HorizontalScrollView usbFolderScroll;
+    private LinearLayout usbFolderBar;
     private TextView usbEmptyText;
     private ListView usbListView;
     private UsbTrackAdapter usbAdapter;
@@ -209,8 +217,11 @@ public class MainActivity extends Activity {
                 usbTracksView.addAll(tracks);
                 if (usbAdapter != null) usbAdapter.notifyDataSetChanged();
                 if (usbHeaderTitle != null) {
-                    usbHeaderTitle.setText("เพลงใน USB (" + tracks.size() + ")");
+                    String sel = usbPlayer.getSelectedFolder();
+                    String prefix = sel.isEmpty() ? "เพลงใน USB" : sel;
+                    usbHeaderTitle.setText(prefix + " (" + tracks.size() + ")");
                 }
+                rebuildUsbFolderChips();
                 if (usbEmptyText != null) {
                     usbEmptyText.setText(scanNote);
                     usbEmptyText.setVisibility(tracks.isEmpty() ? View.VISIBLE : View.GONE);
@@ -250,6 +261,8 @@ public class MainActivity extends Activity {
         currentGridMode = Prefs.getGridMode(this);
         currentBgMode = Prefs.getBgMode(this);
         currentBgDim = Prefs.getBgDim(this);
+        currentAutoNight = Prefs.isAutoNight(this);
+        currentNightActive = currentAutoNight && isNightTimeNow();
 
         buildRootUi();
         setContentView(rootFrame);
@@ -277,20 +290,27 @@ public class MainActivity extends Activity {
         int newMode = Prefs.getGridMode(this);
         int newBg = Prefs.getBgMode(this);
         int newDim = Prefs.getBgDim(this);
+        boolean newAutoNight = Prefs.isAutoNight(this);
+        boolean newNightActive = newAutoNight && isNightTimeNow();
         File customFile = Prefs.getCustomBgFile(this);
         long newMtime = customFile.exists() ? customFile.lastModified() : -1L;
 
         boolean bgChanged = (newBg != currentBgMode)
                 || (newDim != currentBgDim)
                 || (newBg == Prefs.BG_MODE_CUSTOM && newMtime != currentCustomBgMtime);
+        boolean nightChanged = (newAutoNight != currentAutoNight) || (newNightActive != currentNightActive);
         boolean gridChanged = (newMode != currentGridMode) || (newBg != currentBgMode);
 
         currentGridMode = newMode;
         currentBgMode = newBg;
         currentBgDim = newDim;
+        currentAutoNight = newAutoNight;
+        currentNightActive = newNightActive;
 
         if (bgChanged) {
             applyBackground();
+        } else if (nightChanged) {
+            applyNightModeAndScrim();
         }
         if (gridChanged) {
             updateTopBarStyle();
@@ -564,6 +584,13 @@ public class MainActivity extends Activity {
         volumeText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.26f);
         volumeText.setSingleLine(true);
         volumeText.setGravity(Gravity.END);
+        volumeText.setClickable(true);
+        volumeText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleMute();
+            }
+        });
         bar.addView(volumeText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -612,6 +639,8 @@ public class MainActivity extends Activity {
     private void updateVolumeUi(int vol, int maxVol, boolean muted, boolean showOsd) {
         int safeMax = Math.max(1, maxVol);
         int safeVol = Math.max(0, Math.min(safeMax, vol));
+        currentMuted = muted;
+        updateMuteButtonUi(muted);
 
         if (volumeText != null) {
             if (muted) {
@@ -875,9 +904,9 @@ public class MainActivity extends Activity {
         bar.addView(mediaTitleText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        int btnW = Math.max(50, Math.round(barH * 1.12f));
+        int btnW = Math.max(46, Math.round(barH * 0.96f));
         int btnH = Math.round(barH * 0.78f);
-        int btnGap = Math.max(5, Math.round(barH * 0.12f));
+        int btnGap = Math.max(4, Math.round(barH * 0.10f));
 
         View prevBtn = makeMediaBtn(TileIconView.ICON_PREV, COLOR_TEXT_MAIN, btnW, btnH, new View.OnClickListener() {
             @Override
@@ -909,7 +938,38 @@ public class MainActivity extends Activity {
         nextLp.leftMargin = btnGap;
         bar.addView(nextBtn, nextLp);
 
+        muteBtnFrame = new FrameLayout(this);
+        muteBtnFrame.setClickable(true);
+        muteBtnFrame.setFocusable(true);
+        muteBtnFrame.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleMute();
+            }
+        });
+        int muteIconSz = Math.round(btnH * 0.54f);
+        muteIconView = new TileIconView(this, TileIconView.ICON_MUTE, COLOR_TEXT_MAIN);
+        muteBtnFrame.addView(muteIconView, new FrameLayout.LayoutParams(muteIconSz, muteIconSz, Gravity.CENTER));
+        LinearLayout.LayoutParams muteLp = new LinearLayout.LayoutParams(btnW, btnH);
+        muteLp.leftMargin = btnGap;
+        bar.addView(muteBtnFrame, muteLp);
+        updateMuteButtonUi(currentMuted);
+
         return bar;
+    }
+
+    private void updateMuteButtonUi(boolean muted) {
+        if (muteBtnFrame == null || muteIconView == null) return;
+        int barH = Math.max(48, Math.round(screenH * 0.122f));
+        int btnH = Math.round(barH * 0.78f);
+        int radius = Math.round(btnH * 0.25f);
+        if (muted) {
+            muteBtnFrame.setBackgroundDrawable(makeButtonBg(0xFF7F1D1D, 0xFF991B1B, 0xFFF87171, radius, 2));
+            muteIconView.setIconColor(0xFFFCA5A5);
+        } else {
+            muteBtnFrame.setBackgroundDrawable(makeButtonBg(COLOR_MEDIA_BTN, COLOR_MEDIA_BTN_PRESSED, 0xFF64748B, radius, 2));
+            muteIconView.setIconColor(COLOR_TEXT_MAIN);
+        }
     }
 
     private View makeMediaBtn(int iconType, int iconColor, int w, int h, View.OnClickListener onClick) {
@@ -1306,6 +1366,20 @@ public class MainActivity extends Activity {
         col.addView(hdr, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
 
+        // Horizontal scrollable Folder Filter Bar
+        usbFolderScroll = new HorizontalScrollView(this);
+        usbFolderScroll.setHorizontalScrollBarEnabled(false);
+        usbFolderScroll.setVisibility(View.GONE);
+        usbFolderBar = new LinearLayout(this);
+        usbFolderBar.setOrientation(LinearLayout.HORIZONTAL);
+        usbFolderBar.setGravity(Gravity.CENTER_VERTICAL);
+        usbFolderScroll.addView(usbFolderBar, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams folderLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        folderLp.topMargin = gap;
+        col.addView(usbFolderScroll, folderLp);
+
         // Body: Empty state + ListView
         FrameLayout body = new FrameLayout(this);
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
@@ -1353,6 +1427,57 @@ public class MainActivity extends Activity {
         btn.setFocusable(true);
         btn.setBackgroundDrawable(makeButtonBg(bg, bgPressed, 0xFF94A3B8, Math.round(hdrH * 0.20f), 2));
         return btn;
+    }
+
+    private void rebuildUsbFolderChips() {
+        if (usbFolderScroll == null || usbFolderBar == null || usbPlayer == null) return;
+        usbFolderBar.removeAllViews();
+        List<String> flds = usbPlayer.getFolders();
+        if (usbPlayer.getAllTrackCount() == 0 || flds.isEmpty()) {
+            usbFolderScroll.setVisibility(View.GONE);
+            return;
+        }
+        String selected = usbPlayer.getSelectedFolder();
+        int chipGap = Math.max(6, Math.round(gap * 0.8f));
+
+        addFolderChip("ทั้งหมด (" + usbPlayer.getAllTrackCount() + ")", "", selected.isEmpty(), chipGap);
+        for (int i = 0; i < flds.size(); i++) {
+            String f = flds.get(i);
+            int cnt = usbPlayer.getFolderTrackCount(f);
+            addFolderChip(f + " (" + cnt + ")", f, f.equals(selected), chipGap);
+        }
+        usbFolderScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void addFolderChip(String label, final String folderKey, boolean active, int rightGap) {
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setTextColor(active ? Color.WHITE : COLOR_TEXT_SUB);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14f, screenH * 0.032f));
+        chip.setSingleLine(true);
+        chip.setGravity(Gravity.CENTER);
+        int hPad = Math.max(14, Math.round(screenW * 0.020f));
+        int vPad = Math.max(8, Math.round(screenH * 0.014f));
+        chip.setPadding(hPad, vPad, hPad, vPad);
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        int rad = Math.round(screenH * 0.022f);
+        if (active) {
+            chip.setBackgroundDrawable(makeButtonBg(0xFF1D4ED8, 0xFF2563EB, 0xFF93C5FD, rad, 2));
+        } else {
+            chip.setBackgroundDrawable(makeButtonBg(COLOR_CARD_SOLID, COLOR_CARD_SOLID_PRESSED, COLOR_BORDER, rad, 2));
+        }
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                usbPlayer.setSelectedFolder(folderKey);
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = rightGap;
+        usbFolderBar.addView(chip, lp);
     }
 
     private void showUsbOverlay(boolean rescan) {
@@ -1609,16 +1734,45 @@ public class MainActivity extends Activity {
             oldBmp.recycle();
         }
 
-        int scrimColor;
-        if (currentBgDim == Prefs.BG_DIM_DARK) {
-            scrimColor = 0x8C000000;
-        } else if (currentBgDim == Prefs.BG_DIM_MEDIUM) {
-            scrimColor = 0x4D000000;
-        } else {
-            scrimColor = 0x10000000;
+        applyNightModeAndScrim();
+    }
+
+    private boolean isNightTimeNow() {
+        Calendar cal = Calendar.getInstance();
+        int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        // Night hours: 18:30 (1110) through 05:29 (329)
+        return (mins >= 18 * 60 + 30) || (mins < 5 * 60 + 30);
+    }
+
+    private void applyNightModeAndScrim() {
+        boolean night = currentAutoNight && isNightTimeNow();
+        currentNightActive = night;
+
+        if (bgScrimView != null) {
+            if (currentBgMode == Prefs.BG_MODE_BLACK) {
+                bgScrimView.setVisibility(View.GONE);
+            } else {
+                int scrimColor;
+                if (currentBgDim == Prefs.BG_DIM_DARK) {
+                    scrimColor = night ? 0x99000000 : 0x8C000000;
+                } else if (currentBgDim == Prefs.BG_DIM_MEDIUM) {
+                    scrimColor = night ? 0x73000000 : 0x4D000000;
+                } else {
+                    scrimColor = night ? 0x62000000 : 0x10000000;
+                }
+                bgScrimView.setBackgroundColor(scrimColor);
+                bgScrimView.setVisibility(View.VISIBLE);
+            }
         }
-        bgScrimView.setBackgroundColor(scrimColor);
-        bgScrimView.setVisibility(View.VISIBLE);
+
+        if (!isSleeping) {
+            try {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = night ? 0.40f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                getWindow().setAttributes(lp);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void releaseBgBitmap() {
@@ -1851,6 +2005,25 @@ public class MainActivity extends Activity {
     // System Controls: Volume (+ live OSD), Wi-Fi, Clock, Sleep
     // -------------------------------------------------------------------------
 
+    private void toggleMute() {
+        boolean targetMuted = !currentMuted;
+        if (fytBridge != null && fytBridge.toggleMcuMute()) {
+            int cur = Math.max(0, fytBridge.getMcuVol());
+            int max = fytBridge.getMcuMaxVol();
+            updateVolumeUi(cur, max, targetMuted, true);
+            return;
+        }
+        if (audioManager != null) {
+            try {
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                updateVolumeUi(cur, max, cur == 0, true);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private void adjustVolume(boolean up) {
         if (fytBridge != null && fytBridge.adjustMcuVolume(up)) {
             int cur = fytBridge.getMcuVol();
@@ -1919,6 +2092,11 @@ public class MainActivity extends Activity {
         String dayName = (dow >= 1 && dow <= 7) ? THAI_DAYS[dow] : "";
         String monName = (mon >= 0 && mon <= 11) ? THAI_MONTHS[mon] : "";
         dateText.setText(dayName + " " + day + " " + monName);
+
+        boolean nowNight = currentAutoNight && isNightTimeNow();
+        if (nowNight != currentNightActive) {
+            applyNightModeAndScrim();
+        }
     }
 
     private void setSleepMode(boolean sleep) {
@@ -1932,7 +2110,8 @@ public class MainActivity extends Activity {
                 lp.screenBrightness = 0.01f;
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
-                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                boolean night = currentAutoNight && isNightTimeNow();
+                lp.screenBrightness = night ? 0.40f : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
             getWindow().setAttributes(lp);

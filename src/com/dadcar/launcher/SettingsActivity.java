@@ -76,7 +76,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.4)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.5)");
         title.setTextColor(COLOR_TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(26));
@@ -178,6 +178,19 @@ public class SettingsActivity extends Activity {
                     public void onClick(View v) {
                         int next = (Prefs.getBgDim(SettingsActivity.this) + 1) % 3;
                         Prefs.setBgDim(SettingsActivity.this, next);
+                        rebuildRows();
+                    }
+                });
+
+        boolean autoNight = Prefs.isAutoNight(this);
+        addRow("โหมดมืดกลางคืนอัตโนมัติ (18:30 - 05:30)",
+                autoNight ? "เปิดอยู่: หรี่รูปและลดแสงจออัตโนมัติตอนเย็นถึงเช้ามืด"
+                        : "ปิดอยู่: ใช้ความสว่างปกติตลอดเวลา",
+                0xFFA78BFA,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setAutoNight(SettingsActivity.this, !Prefs.isAutoNight(SettingsActivity.this));
                         rebuildRows();
                     }
                 });

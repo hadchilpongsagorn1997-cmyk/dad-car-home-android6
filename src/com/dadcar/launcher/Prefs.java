@@ -16,6 +16,7 @@ public final class Prefs {
     public static final String KEY_GRID_MODE = "grid_mode";
     public static final String KEY_BG_MODE = "bg_mode";
     public static final String KEY_BG_DIM = "bg_dim";
+    public static final String KEY_AUTO_NIGHT = "auto_night";
     public static final String KEY_AUTO_RETURN_BT = "auto_return_bt";
     public static final String KEY_BUILTIN_USB_PLAYER = "builtin_usb_player";
     public static final String KEY_USB_SHUFFLE = "usb_shuffle";
@@ -171,6 +172,14 @@ public final class Prefs {
 
     public static boolean isAutoReturnBt(Context ctx) {
         return sp(ctx).getBoolean(KEY_AUTO_RETURN_BT, true);
+    }
+
+    public static boolean isAutoNight(Context ctx) {
+        return sp(ctx).getBoolean(KEY_AUTO_NIGHT, true);
+    }
+
+    public static void setAutoNight(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_AUTO_NIGHT, enabled).apply();
     }
 
     public static void setAutoReturnBt(Context ctx, boolean enabled) {
