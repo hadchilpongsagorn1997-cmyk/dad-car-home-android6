@@ -42,5 +42,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CarHome-DadCar-APK
-          path: CarHome-DadCar-v1.1-android6+.apk
+          path: CarHome-DadCar-v1.2-android6+.apk
           if-no-files-found: error

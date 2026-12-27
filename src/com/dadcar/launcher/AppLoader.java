@@ -1,12 +1,18 @@
 package com.dadcar.launcher;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.drawable.Drawable;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.provider.Settings;
+import android.view.KeyEvent;
 import android.widget.Toast;
 
 import java.util.ArrayList;
@@ -14,10 +20,11 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
- * Queries installed launcher apps and launches them safely on Android 6.0.1 (API 23+).
+ * Queries installed launcher apps and dispatches safe intents & media keys on Android 6.0.1 (API 23+).
  * Zero Bluetooth profile/RFCOMM/GATT/AudioEffect calls so stock BT/MCU is untouched.
  */
 public final class AppLoader {
@@ -136,21 +143,36 @@ public final class AppLoader {
         toast(ctx, "ไม่พบแอปแผนที่ กดค้างปุ่มพักจอเพื่อผูกแอป");
     }
 
-    public static void launchYoutubeWeb(Context ctx) {
+    /**
+     * Opens NewPipe (or user-bound standalone YouTube app) directly;
+     * falls back to lightweight browser with YouTube URL only when no app is available.
+     */
+    public static void launchYoutube(Context ctx) {
         String url = Prefs.getYoutubeUrl(ctx);
-        String boundBrowser = Prefs.getBoundPackage(ctx, Prefs.KEY_PKG_BROWSER);
+        String bound = Prefs.getBoundPackage(ctx, Prefs.KEY_PKG_BROWSER);
 
-        // If user explicitly bound a standalone app (e.g. NewPipe) or browser, try VIEW URL with it first
-        if (!boundBrowser.isEmpty() && isPackageInstalled(ctx, boundBrowser)) {
-            if (tryViewUrl(ctx, url, boundBrowser)) {
-                return;
+        if (!bound.isEmpty() && isPackageInstalled(ctx, bound)) {
+            if (Prefs.isKnownBrowserPackage(bound)) {
+                if (tryViewUrl(ctx, url, bound)) {
+                    return;
+                }
+            } else {
+                // Standalone app like NewPipe — open directly!
+                if (launchPackage(ctx, bound)) {
+                    return;
+                }
             }
-            if (launchPackage(ctx, boundBrowser)) {
+        }
+
+        // Auto-detect NewPipe or similar standalone lightweight YouTube app first
+        for (int i = 0; i < Prefs.YOUTUBE_APP_CANDIDATES.length; i++) {
+            String app = Prefs.YOUTUBE_APP_CANDIDATES[i];
+            if (isPackageInstalled(ctx, app) && launchPackage(ctx, app)) {
                 return;
             }
         }
 
-        // Try auto-detected lightweight browsers first
+        // Fallback to lightweight browsers with m.youtube.com
         for (int i = 0; i < Prefs.BROWSER_CANDIDATES.length; i++) {
             String cand = Prefs.BROWSER_CANDIDATES[i];
             if (isPackageInstalled(ctx, cand) && tryViewUrl(ctx, url, cand)) {
@@ -158,12 +180,10 @@ public final class AppLoader {
             }
         }
 
-        // Fallback to system default handler for https URL
         if (tryViewUrl(ctx, url, null)) {
             return;
         }
-
-        toast(ctx, "ไม่พบเบราว์เซอร์สำหรับเปิด YouTube");
+        toast(ctx, "ไม่พบ NewPipe หรือเบราว์เซอร์สำหรับเปิด YouTube");
     }
 
     private static boolean tryViewUrl(Context ctx, String url, String pkg) {
@@ -180,7 +200,65 @@ public final class AppLoader {
         }
     }
 
-    public static void launchBluetooth(Context ctx) {
+    /**
+     * Launches the stock Bluetooth app straight into its Bluetooth Music (A2DP / Note icon) screen
+     * on FYT/SYU units when possible, so audio starts immediately without extra taps.
+     */
+    public static boolean launchBluetoothMusic(Context ctx) {
+        String bound = Prefs.getBoundPackage(ctx, Prefs.KEY_PKG_BT);
+        if ("SYSTEM_BT_SETTINGS".equals(bound)) {
+            openBluetoothSettings(ctx);
+            return false;
+        }
+
+        String btPkg = Prefs.getEffectivePackage(ctx, Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES);
+        if (btPkg.isEmpty()) {
+            openBluetoothSettings(ctx);
+            return false;
+        }
+
+        // 1. Try FYT/SYU explicit secondary BTAV music category
+        try {
+            Intent btav = new Intent(Intent.ACTION_MAIN);
+            btav.addCategory("com.syu.intent.category.BTAV");
+            btav.setPackage(btPkg);
+            btav.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (btav.resolveActivity(ctx.getPackageManager()) != null) {
+                ctx.startActivity(btav);
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 2. Scan activities inside btPkg for BtAv / AvStart / BtMusic (exported only)
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(btPkg, PackageManager.GET_ACTIVITIES);
+            if (pi != null && pi.activities != null) {
+                for (int i = 0; i < pi.activities.length; i++) {
+                    ActivityInfo ai = pi.activities[i];
+                    if (ai == null || !ai.exported || ai.name == null) continue;
+                    String low = ai.name.toLowerCase(Locale.US);
+                    if (low.contains("btav") || low.contains("avstart") || low.contains("btmusic")
+                            || low.contains("musicactivity")) {
+                        Intent act = new Intent();
+                        act.setComponent(new ComponentName(btPkg, ai.name));
+                        act.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(act);
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // 3. Fallback: open main Bluetooth app screen
+        return launchPackage(ctx, btPkg);
+    }
+
+    /**
+     * Opens stock Bluetooth phone/pairing screen without auto-returning.
+     */
+    public static void launchBluetoothPairing(Context ctx) {
         String bound = Prefs.getBoundPackage(ctx, Prefs.KEY_PKG_BT);
         if ("SYSTEM_BT_SETTINGS".equals(bound)) {
             openBluetoothSettings(ctx);
@@ -188,6 +266,7 @@ public final class AppLoader {
         }
         String pkg = Prefs.getEffectivePackage(ctx, Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES);
         if (!pkg.isEmpty() && launchPackage(ctx, pkg)) {
+            toast(ctx, "เปิดหน้าจับคู่ Bluetooth");
             return;
         }
         openBluetoothSettings(ctx);
@@ -211,6 +290,59 @@ public final class AppLoader {
         }
         toast(ctx, missingMsg);
         return false;
+    }
+
+    /**
+     * Sends Previous / Play-Pause / Next commands across both standard Android media players
+     * (USB music, NewPipe, etc.) and FYT/SYU Bluetooth Music.
+     */
+    public static void sendMediaControl(Context ctx, int keyCode, String activeSource) {
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        long now = SystemClock.uptimeMillis();
+
+        // 1. FYT/SYU BT Music broadcasts when BT is the active source
+        if ("bt".equals(activeSource)) {
+            try {
+                String act = "com.syu.bt.music.pp";
+                if (keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS) act = "com.syu.bt.music.prev";
+                else if (keyCode == KeyEvent.KEYCODE_MEDIA_NEXT) act = "com.syu.bt.music.next";
+                ctx.sendBroadcast(new Intent(act));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 2. Standard AudioManager media key dispatch
+        if (am != null) {
+            try {
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 3. Explicit ACTION_MEDIA_BUTTON targeted to active music/BT package
+        String targetPkg = "";
+        if ("bt".equals(activeSource)) {
+            targetPkg = Prefs.getEffectivePackage(ctx, Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES);
+        } else if ("usb".equals(activeSource)) {
+            targetPkg = Prefs.getEffectivePackage(ctx, Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES);
+        }
+        sendMediaButtonBroadcast(ctx, keyCode, targetPkg, now);
+    }
+
+    private static void sendMediaButtonBroadcast(Context ctx, int keyCode, String pkg, long now) {
+        try {
+            Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            if (pkg != null && !pkg.isEmpty()) down.setPackage(pkg);
+            down.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+            ctx.sendBroadcast(down);
+
+            Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            if (pkg != null && !pkg.isEmpty()) up.setPackage(pkg);
+            up.putExtra(Intent.EXTRA_KEY_EVENT, new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            ctx.sendBroadcast(up);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void openWifiSettings(Context ctx) {

@@ -6,7 +6,7 @@ import android.content.SharedPreferences;
 import java.io.File;
 
 /**
- * Simple persistent preferences for Car Home Launcher.
+ * Simple persistent preferences for Car Home Launcher (v1.2).
  * Compatible with Android 6.0.1 (API 23+).
  */
 public final class Prefs {
@@ -16,6 +16,7 @@ public final class Prefs {
     public static final String KEY_GRID_MODE = "grid_mode";
     public static final String KEY_BG_MODE = "bg_mode";
     public static final String KEY_BG_DIM = "bg_dim";
+    public static final String KEY_AUTO_RETURN_BT = "auto_return_bt";
     public static final String KEY_PKG_MAP = "pkg_map";
     public static final String KEY_PKG_BROWSER = "pkg_browser";
     public static final String KEY_YOUTUBE_URL = "youtube_url";
@@ -25,9 +26,9 @@ public final class Prefs {
     public static final String KEY_PKG_RADIO = "pkg_radio";
 
     // Layout modes
-    public static final int GRID_MODE_HERO_4 = 0; // Default: full kids photo visible + 4 big bottom buttons
-    public static final int GRID_MODE_4 = 4;      // 2x2 giant buttons filling screen
-    public static final int GRID_MODE_6 = 6;      // 3x2 big buttons (adds USB Music & FM Radio)
+    public static final int GRID_MODE_HERO_4 = 0; // Default: kids photo + media bar + 4 bottom buttons
+    public static final int GRID_MODE_4 = 4;      // 2x2 giant buttons (YouTube, Radio, BT Music, USB Music)
+    public static final int GRID_MODE_6 = 6;      // 3x2 big buttons (adds Maps & AUX)
 
     // Background modes
     public static final int BG_MODE_KIDS = 0;   // Default: embedded res/drawable-nodpi/bg_kids.jpg
@@ -41,17 +42,14 @@ public final class Prefs {
 
     public static final String DEFAULT_YOUTUBE_URL = "https://m.youtube.com";
 
-    // Auto-detection candidate lists (in priority order) for FYT Sofia 3GR & common Android units
-    public static final String[] MAP_CANDIDATES = {
-            "com.google.android.apps.maps",
-            "com.waze",
-            "com.sygic.aura",
-            "com.here.app.maps",
-            "com.navitel",
-            "com.nng.igoprimoisr.javaclient",
-            "net.osmand"
+    // Standalone lightweight YouTube apps (checked FIRST before browsers!)
+    public static final String[] YOUTUBE_APP_CANDIDATES = {
+            "org.schabi.newpipe",
+            "org.schabi.newpipe.debug",
+            "com.teamsmart.videomanager.tv"
     };
 
+    // Browser fallback candidates
     public static final String[] BROWSER_CANDIDATES = {
             "mark.via.gp",
             "mark.via",
@@ -60,6 +58,17 @@ public final class Prefs {
             "com.android.chrome",
             "com.opera.mini.native",
             "com.android.browser"
+    };
+
+    public static final String[] MAP_CANDIDATES = {
+            "app.organicmaps",
+            "com.google.android.apps.maps",
+            "com.waze",
+            "com.sygic.aura",
+            "com.here.app.maps",
+            "com.navitel",
+            "com.nng.igoprimoisr.javaclient",
+            "net.osmand"
     };
 
     public static final String[] BT_CANDIDATES = {
@@ -71,17 +80,6 @@ public final class Prefs {
             "com.xyauto.bt",
             "com.microntek.bluetooth",
             "com.autochips.bluetooth"
-    };
-
-    public static final String[] AUX_CANDIDATES = {
-            "com.syu.av",
-            "com.syu.avin",
-            "com.fyt.av",
-            "com.syu.music",
-            "com.tw.avin",
-            "com.ts.avin",
-            "com.xyauto.avin",
-            "com.microntek.avin"
     };
 
     public static final String[] AUX_ONLY_CANDIDATES = {
@@ -168,6 +166,14 @@ public final class Prefs {
         sp(ctx).edit().putInt(KEY_BG_DIM, safe).apply();
     }
 
+    public static boolean isAutoReturnBt(Context ctx) {
+        return sp(ctx).getBoolean(KEY_AUTO_RETURN_BT, true);
+    }
+
+    public static void setAutoReturnBt(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_AUTO_RETURN_BT, enabled).apply();
+    }
+
     public static File getCustomBgFile(Context ctx) {
         return new File(ctx.getApplicationContext().getFilesDir(), "custom_bg.jpg");
     }
@@ -197,6 +203,17 @@ public final class Prefs {
             safe = "https://" + safe;
         }
         sp(ctx).edit().putString(KEY_YOUTUBE_URL, safe).apply();
+    }
+
+    public static boolean isKnownBrowserPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String low = pkg.toLowerCase();
+        for (int i = 0; i < BROWSER_CANDIDATES.length; i++) {
+            if (BROWSER_CANDIDATES[i].equalsIgnoreCase(pkg)) {
+                return true;
+            }
+        }
+        return low.contains("browser") || low.contains("chrome") || low.contains("firefox");
     }
 
     public static String getEffectivePackage(Context ctx, String key, String[] candidates) {

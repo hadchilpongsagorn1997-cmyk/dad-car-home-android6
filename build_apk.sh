@@ -46,8 +46,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 23 \
     --target-sdk-version 33 \
-    --version-code 2 \
-    --version-name "1.1.0" \
+    --version-code 3 \
+    --version-name "1.2.0" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 
@@ -88,7 +88,7 @@ if [[ ! -f "$KEYSTORE" ]]; then
         -dname "CN=CarHome Launcher, OU=Personal, O=DadCar, L=Bangkok, C=TH" > /dev/null 2>&1
 fi
 
-FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.1-android6+.apk"
+FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.2-android6+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-key-alias carhome \

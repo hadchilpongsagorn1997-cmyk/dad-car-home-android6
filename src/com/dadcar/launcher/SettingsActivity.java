@@ -35,9 +35,8 @@ import java.io.InputStream;
 import java.util.List;
 
 /**
- * Simple, high-contrast Thai Settings page for layout/wallpaper selection,
- * binding stock head-unit apps (Bluetooth, AUX, USB Music, Radio, Maps, Browser),
- * and inspecting RAM/ROM.
+ * Simple, high-contrast Thai Settings page (v1.2) for layout/wallpaper selection,
+ * Bluetooth music auto-return toggle, app bindings, and inspecting RAM/ROM.
  */
 public class SettingsActivity extends Activity {
 
@@ -71,14 +70,13 @@ public class SettingsActivity extends Activity {
         int pad = px(14);
         root.setPadding(pad, pad, pad, pad);
 
-        // Top Header
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.2)");
         title.setTextColor(COLOR_TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(26));
@@ -107,7 +105,6 @@ public class SettingsActivity extends Activity {
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
 
-        // Scrollable Settings List
         ScrollView scroll = new ScrollView(this);
         listContainer = new LinearLayout(this);
         listContainer.setOrientation(LinearLayout.VERTICAL);
@@ -133,11 +130,11 @@ public class SettingsActivity extends Activity {
         int mode = Prefs.getGridMode(this);
         String modeLabel;
         if (mode == Prefs.GRID_MODE_6) {
-            modeLabel = "6 ปุ่มใหญ่ (3×2): แยก AUX / เพลง USB / วิทยุ";
+            modeLabel = "6 ปุ่มใหญ่ (3×2): เพิ่มปุ่มแผนที่ และ AUX";
         } else if (mode == Prefs.GRID_MODE_4) {
-            modeLabel = "4 ปุ่มยักษ์เต็มจอ (2×2)";
+            modeLabel = "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / USB";
         } else {
-            modeLabel = "โชว์รูปหลานเต็มหน้า + 4 ปุ่มแถวล่าง (แนะนำ)";
+            modeLabel = "โชว์รูปหลานเต็มหน้า + แถบเพลง + 4 ปุ่มล่าง (แนะนำ)";
         }
 
         addSectionHeader("รูปแบบและพื้นหลังหน้าจอ");
@@ -185,23 +182,33 @@ public class SettingsActivity extends Activity {
                     }
                 });
 
+        boolean autoRet = Prefs.isAutoReturnBt(this);
+        addRow("เด้งกลับหน้ารูปหลานหลังกด 'เพลง BT'",
+                autoRet ? "เปิดอยู่: เปิดหน้าเพลงบลูทูธปลุกเสียง 1 วิ แล้วเด้งกลับมาหน้ารูปหลาน"
+                        : "ปิดอยู่: กดแล้วค้างอยู่ที่หน้าเพลงบลูทูธ",
+                0xFF60A5FA,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setAutoReturnBt(SettingsActivity.this, !Prefs.isAutoReturnBt(SettingsActivity.this));
+                        rebuildRows();
+                    }
+                });
+
         addSectionHeader("ผูกแอปให้แต่ละปุ่ม (เลือกจากแอปที่มีในจอ)");
-        addBindRow("ปุ่มแผนที่", Prefs.KEY_PKG_MAP, Prefs.MAP_CANDIDATES, 0xFF22C55E, false);
-        addBindRow("เบราว์เซอร์สำหรับ YouTube", Prefs.KEY_PKG_BROWSER, Prefs.BROWSER_CANDIDATES, 0xFFEF4444, false);
-        addRow("ลิงก์ YouTube ที่จะเปิด", Prefs.getYoutubeUrl(this), 0xFFEF4444,
+        addBindRow("ปุ่ม YouTube (แนะนำ NewPipe)", Prefs.KEY_PKG_BROWSER, Prefs.YOUTUBE_APP_CANDIDATES, 0xFFEF4444, false);
+        addRow("ลิงก์ YouTube (กรณีเปิดผ่านเบราว์เซอร์)", Prefs.getYoutubeUrl(this), 0xFFEF4444,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         showYoutubeUrlDialog();
                     }
                 });
-        addBindRow("ปุ่ม Bluetooth เดิม", Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES, 0xFF3B82F6, true);
-        addBindRow(mode == Prefs.GRID_MODE_6 ? "ปุ่ม AUX" : "ปุ่ม AUX / เพลง",
-                Prefs.KEY_PKG_AUX,
-                mode == Prefs.GRID_MODE_6 ? Prefs.AUX_ONLY_CANDIDATES : Prefs.AUX_CANDIDATES,
-                0xFFF59E0B, false);
-        addBindRow("ปุ่มเพลง USB (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES, 0xFFA855F7, false);
-        addBindRow("ปุ่มวิทยุ FM (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_RADIO, Prefs.RADIO_CANDIDATES, 0xFF06B6D4, false);
+        addBindRow("ปุ่มวิทยุ FM", Prefs.KEY_PKG_RADIO, Prefs.RADIO_CANDIDATES, 0xFF06B6D4, false);
+        addBindRow("ปุ่มเพลง BT (แอปบลูทูธเดิม)", Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES, 0xFF3B82F6, true);
+        addBindRow("ปุ่มเพลง USB", Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES, 0xFFF59E0B, false);
+        addBindRow("ปุ่มแผนที่ (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_MAP, Prefs.MAP_CANDIDATES, 0xFF22C55E, false);
+        addBindRow("ปุ่ม AUX (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_AUX, Prefs.AUX_ONLY_CANDIDATES, 0xFFA855F7, false);
 
         addSectionHeader("ระบบและข้อมูลเครื่อง");
         addRow("ตั้ง / สลับหน้าโฮมหลัก (Default Home)",
@@ -232,9 +239,9 @@ public class SettingsActivity extends Activity {
 
     private void showLayoutModeDialog() {
         final String[] options = {
-                "โชว์รูปหลานเต็มหน้า + 4 ปุ่มแถวล่าง (แนะนำ)",
-                "4 ปุ่มยักษ์เต็มจอ (2×2)",
-                "6 ปุ่มใหญ่ (3×2): แยก AUX / เพลง USB / วิทยุ"
+                "โชว์รูปหลานเต็มหน้า + แถบเพลง + 4 ปุ่มล่าง (แนะนำ)",
+                "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / USB",
+                "6 ปุ่มใหญ่ (3×2): เพิ่มปุ่มแผนที่ และ AUX"
         };
         final int[] modes = {
                 Prefs.GRID_MODE_HERO_4,

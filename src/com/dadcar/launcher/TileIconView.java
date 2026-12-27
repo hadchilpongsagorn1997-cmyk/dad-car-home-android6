@@ -26,6 +26,9 @@ public class TileIconView extends View {
     public static final int ICON_APPS = 10;
     public static final int ICON_SLEEP = 11;
     public static final int ICON_SETTINGS = 12;
+    public static final int ICON_PREV = 13;
+    public static final int ICON_PLAY_PAUSE = 14;
+    public static final int ICON_NEXT = 15;
 
     private int iconType;
     private int iconColor = Color.WHITE;
@@ -114,6 +117,15 @@ public class TileIconView extends View {
             case ICON_SETTINGS:
                 drawGear(canvas, cx, cy, r, sw);
                 break;
+            case ICON_PREV:
+                drawPrevTrack(canvas, cx, cy, r);
+                break;
+            case ICON_PLAY_PAUSE:
+                drawPlayPause(canvas, cx, cy, r);
+                break;
+            case ICON_NEXT:
+                drawNextTrack(canvas, cx, cy, r);
+                break;
             default:
                 break;
         }
@@ -172,7 +184,6 @@ public class TileIconView extends View {
     }
 
     private void drawAuxPlug(Canvas c, float cx, float cy, float r, float sw) {
-        // Horizontal 3.5mm audio jack plug + wave line
         strokePaint.setStrokeWidth(sw * 0.95f);
         c.drawLine(cx - r * 0.92f, cy, cx - r * 0.50f, cy, strokePaint);
 
@@ -182,14 +193,12 @@ public class TileIconView extends View {
         rect.set(cx + r * 0.16f, cy - r * 0.14f, cx + r * 0.72f, cy + r * 0.14f);
         c.drawRect(rect, fillPaint);
 
-        // Tip triangle/cone
         path.moveTo(cx + r * 0.72f, cy - r * 0.18f);
         path.lineTo(cx + r * 0.96f, cy);
         path.lineTo(cx + r * 0.72f, cy + r * 0.18f);
         path.close();
         c.drawPath(path, fillPaint);
 
-        // Insulator rings
         fillPaint.setColor(0xFF181D26);
         c.drawRect(cx + r * 0.32f, cy - r * 0.15f, cx + r * 0.40f, cy + r * 0.15f, fillPaint);
         c.drawRect(cx + r * 0.52f, cy - r * 0.15f, cx + r * 0.60f, cy + r * 0.15f, fillPaint);
@@ -220,18 +229,14 @@ public class TileIconView extends View {
     }
 
     private void drawRadio(Canvas c, float cx, float cy, float r, float sw) {
-        // Antenna
         strokePaint.setStrokeWidth(sw * 0.9f);
         c.drawLine(cx - r * 0.52f, cy - r * 0.32f, cx + r * 0.60f, cy - r * 0.82f, strokePaint);
 
-        // Radio body
         rect.set(cx - r * 0.88f, cy - r * 0.32f, cx + r * 0.88f, cy + r * 0.72f);
         c.drawRoundRect(rect, r * 0.18f, r * 0.18f, strokePaint);
 
-        // Speaker grille circle
         c.drawCircle(cx - r * 0.32f, cy + r * 0.22f, r * 0.28f, strokePaint);
 
-        // Dial lines & knob
         c.drawLine(cx + r * 0.16f, cy + r * 0.04f, cx + r * 0.62f, cy + r * 0.04f, strokePaint);
         c.drawLine(cx + r * 0.16f, cy + r * 0.38f, cx + r * 0.62f, cy + r * 0.38f, strokePaint);
     }
@@ -258,7 +263,6 @@ public class TileIconView extends View {
     }
 
     private void drawVolume(Canvas c, float cx, float cy, float r, float sw, boolean isUp) {
-        // Speaker cone on left
         path.moveTo(cx - r * 0.88f, cy - r * 0.28f);
         path.lineTo(cx - r * 0.48f, cy - r * 0.28f);
         path.lineTo(cx - r * 0.04f, cy - r * 0.70f);
@@ -268,7 +272,6 @@ public class TileIconView extends View {
         path.close();
         c.drawPath(path, fillPaint);
 
-        // Plus or minus sign on right
         strokePaint.setStrokeWidth(sw * 1.25f);
         float px = cx + r * 0.52f;
         float arm = r * 0.36f;
@@ -313,5 +316,49 @@ public class TileIconView extends View {
             c.drawLine(cx + cos * (innerR * 0.92f), cy + sin * (innerR * 0.92f),
                     cx + cos * (r * 0.86f), cy + sin * (r * 0.86f), strokePaint);
         }
+    }
+
+    private void drawPrevTrack(Canvas c, float cx, float cy, float r) {
+        float barW = r * 0.24f;
+        float h = r * 0.68f;
+        rect.set(cx - r * 0.70f, cy - h, cx - r * 0.70f + barW, cy + h);
+        c.drawRoundRect(rect, r * 0.08f, r * 0.08f, fillPaint);
+
+        path.moveTo(cx - r * 0.36f, cy);
+        path.lineTo(cx + r * 0.66f, cy - h);
+        path.lineTo(cx + r * 0.66f, cy + h);
+        path.close();
+        c.drawPath(path, fillPaint);
+    }
+
+    private void drawNextTrack(Canvas c, float cx, float cy, float r) {
+        float barW = r * 0.24f;
+        float h = r * 0.68f;
+        rect.set(cx + r * 0.70f - barW, cy - h, cx + r * 0.70f, cy + h);
+        c.drawRoundRect(rect, r * 0.08f, r * 0.08f, fillPaint);
+
+        path.moveTo(cx + r * 0.36f, cy);
+        path.lineTo(cx - r * 0.66f, cy - h);
+        path.lineTo(cx - r * 0.66f, cy + h);
+        path.close();
+        c.drawPath(path, fillPaint);
+    }
+
+    private void drawPlayPause(Canvas c, float cx, float cy, float r) {
+        float h = r * 0.66f;
+        // Left play triangle
+        path.moveTo(cx - r * 0.82f, cy - h);
+        path.lineTo(cx + r * 0.06f, cy);
+        path.lineTo(cx - r * 0.82f, cy + h);
+        path.close();
+        c.drawPath(path, fillPaint);
+
+        // Right double pause bars
+        float bw = r * 0.20f;
+        float cr = r * 0.06f;
+        rect.set(cx + r * 0.24f, cy - h * 0.92f, cx + r * 0.24f + bw, cy + h * 0.92f);
+        c.drawRoundRect(rect, cr, cr, fillPaint);
+        rect.set(cx + r * 0.58f, cy - h * 0.92f, cx + r * 0.58f + bw, cy + h * 0.92f);
+        c.drawRoundRect(rect, cr, cr, fillPaint);
     }
 }
