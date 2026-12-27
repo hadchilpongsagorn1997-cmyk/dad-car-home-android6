@@ -2,10 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dadcar.launcher">
 
-    <!-- Minimal read-only permissions for Wi-Fi status and listing installed apps -->
+    <!-- Minimal read-only permissions for Wi-Fi status, listing installed apps, and reading USB music -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <!-- Mark hardware features optional so older OEM Android 6.0.1 ROMs never block install -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

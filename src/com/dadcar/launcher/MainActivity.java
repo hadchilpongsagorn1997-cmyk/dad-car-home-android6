@@ -1,10 +1,12 @@
 package com.dadcar.launcher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -19,7 +21,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
@@ -28,24 +29,29 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
 
 /**
- * Ultra-lightweight Senior-Friendly Car Home Launcher v1.2 for 800x480 Android 6.0.1 x86.
- * - Default Hero mode: grandchildren photo wide open + Media Control Bar (song title + Prev/PlayPause/Next)
- *   + 4 giant buttons (YouTube/NewPipe, FM Radio, BT Music, USB Music).
- * - Right control rail (Wi-Fi, Vol+, Vol-, Apps, Sleep/Long-press Settings) for RHD drivers.
- * - Zero Bluetooth profile/RFCOMM/AudioEffect interference.
+ * Ultra-lightweight Senior-Friendly Car Home Launcher v1.4 for 800x480 Android 6.0.1 x86.
+ * - Real FYT MCU volume bar OSD (2.5s popup) + live top-bar volume number via MODULE_SOUND (U_VOL / U_MUTE).
+ * - Built-in USB Music Player overlay (playlist, play all, shuffle, rescan) staying inside our app.
+ * - Grandchildren Hero photo + Media Control Bar + 4 giant buttons (YouTube/NewPipe, FM Radio, BT Music, USB Music).
  */
 public class MainActivity extends Activity {
+
+    private static final int REQ_STORAGE_PERM = 201;
 
     private static final int COLOR_BG = 0xFF000000;
     private static final int COLOR_CARD_SOLID = 0xFF181D26;
@@ -94,13 +100,33 @@ public class MainActivity extends Activity {
     private LinearLayout gridContainer;
     private TextView clockText;
     private TextView dateText;
+    private TextView volumeText;
     private TextView sourceBadgeText;
     private TextView mediaTitleText;
     private TileIconView wifiIconView;
     private TextView wifiLabelText;
 
+    // Floating Volume OSD
+    private LinearLayout volumeOsdOverlay;
+    private TextView volumeOsdTitle;
+    private View volumeOsdFill;
+    private View volumeOsdEmpty;
+
+    // App Drawer Overlay
     private FrameLayout appDrawerOverlay;
     private LinearLayout appDrawerGridContainer;
+
+    // Built-in USB Music Overlay
+    private FrameLayout usbOverlay;
+    private TextView usbHeaderTitle;
+    private TextView usbShuffleBtn;
+    private TextView usbEmptyText;
+    private ListView usbListView;
+    private UsbTrackAdapter usbAdapter;
+    private final List<UsbMusicPlayer.Track> usbTracksView = new ArrayList<UsbMusicPlayer.Track>();
+    private UsbMusicPlayer usbPlayer;
+
+    // Screen Sleep Overlay
     private View sleepOverlay;
     private boolean isSleeping = false;
 
@@ -121,6 +147,14 @@ public class MainActivity extends Activity {
                         | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
                 startActivity(back);
             } catch (Throwable ignored) {
+            }
+        }
+    };
+    private final Runnable hideVolumeOsdRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (volumeOsdOverlay != null) {
+                volumeOsdOverlay.setVisibility(View.GONE);
             }
         }
     };
@@ -154,13 +188,50 @@ public class MainActivity extends Activity {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+
         fytBridge = new FytBridge(this, new FytBridge.Listener() {
             @Override
             public void onFytStateChanged() {
                 syncFromFytBridge();
             }
+
+            @Override
+            public void onFytVolumeChanged(int vol, int maxVol, boolean muted, boolean showOsd) {
+                updateVolumeUi(vol, maxVol, muted, showOsd);
+            }
         });
         fytBridge.start();
+
+        usbPlayer = new UsbMusicPlayer(this, new UsbMusicPlayer.Listener() {
+            @Override
+            public void onTracksScanned(List<UsbMusicPlayer.Track> tracks, String scanNote) {
+                usbTracksView.clear();
+                usbTracksView.addAll(tracks);
+                if (usbAdapter != null) usbAdapter.notifyDataSetChanged();
+                if (usbHeaderTitle != null) {
+                    usbHeaderTitle.setText("เพลงใน USB (" + tracks.size() + ")");
+                }
+                if (usbEmptyText != null) {
+                    usbEmptyText.setText(scanNote);
+                    usbEmptyText.setVisibility(tracks.isEmpty() ? View.VISIBLE : View.GONE);
+                }
+                if (usbListView != null) {
+                    usbListView.setVisibility(tracks.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+            }
+
+            @Override
+            public void onPlaybackChanged() {
+                if (usbAdapter != null) usbAdapter.notifyDataSetChanged();
+                UsbMusicPlayer.Track cur = usbPlayer.getCurrentTrack();
+                if (cur != null) {
+                    activeSource = "usb";
+                    nowPlayingTitle = (usbPlayer.isPlaying() ? "" : "[หยุด] ") + cur.title;
+                    if (mediaTitleText != null) mediaTitleText.setText(nowPlayingTitle);
+                    updateSourceBadge();
+                }
+            }
+        });
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         screenW = Math.max(dm.widthPixels, 480);
@@ -194,6 +265,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         hideAppDrawer();
+        hideUsbOverlay();
         setSleepMode(false);
     }
 
@@ -236,6 +308,9 @@ public class MainActivity extends Activity {
         if (fytBridge != null) {
             fytBridge.stop();
         }
+        if (usbPlayer != null) {
+            usbPlayer.release();
+        }
         unregisterReceivers();
         releaseBgBitmap();
         super.onDestroy();
@@ -255,8 +330,25 @@ public class MainActivity extends Activity {
             setSleepMode(false);
             return;
         }
+        if (usbOverlay != null && usbOverlay.getVisibility() == View.VISIBLE) {
+            hideUsbOverlay();
+            return;
+        }
         if (appDrawerOverlay != null && appDrawerOverlay.getVisibility() == View.VISIBLE) {
             hideAppDrawer();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STORAGE_PERM) {
+            if (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                showUsbOverlay(true);
+            } else {
+                AppLoader.toast(this, "กรุณาอนุญาตการเข้าถึงไฟล์เพื่อเล่นเพลง USB");
+            }
         }
     }
 
@@ -283,7 +375,6 @@ public class MainActivity extends Activity {
             filter.addAction(Intent.ACTION_TIMEZONE_CHANGED);
             filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
             filter.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
-            // Passive media metadata listeners (does not touch BT/MCU drivers)
             filter.addAction("com.android.music.metachanged");
             filter.addAction("com.android.music.playstatechanged");
             filter.addAction("com.syu.bt.music");
@@ -310,6 +401,7 @@ public class MainActivity extends Activity {
     }
 
     private void handleMediaMetadataBroadcast(Intent intent) {
+        if (usbPlayer != null && usbPlayer.isPlaying()) return;
         try {
             Bundle ex = intent.getExtras();
             if (ex == null) return;
@@ -387,6 +479,14 @@ public class MainActivity extends Activity {
         gridLp.topMargin = gap;
         leftCol.addView(gridContainer, gridLp);
 
+        // Floating Volume OSD right below top bar (never blocks faces long — auto-hides in 2.5s)
+        buildVolumeOsd();
+        FrameLayout.LayoutParams osdLp = new FrameLayout.LayoutParams(
+                Math.round(screenW * 0.44f), ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        osdLp.topMargin = topH + gap * 2;
+        leftFrame.addView(volumeOsdOverlay, osdLp);
+
         updateTopBarStyle();
         rebuildShortcutGrid();
 
@@ -400,6 +500,11 @@ public class MainActivity extends Activity {
 
         buildAppDrawerOverlay();
         rootFrame.addView(appDrawerOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        buildUsbOverlay();
+        rootFrame.addView(usbOverlay, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -422,7 +527,7 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        int hPad = Math.round(screenW * 0.024f);
+        int hPad = Math.round(screenW * 0.022f);
         bar.setPadding(hPad, 0, hPad, 0);
 
         clockText = new TextView(this);
@@ -436,23 +541,107 @@ public class MainActivity extends Activity {
         dateText = new TextView(this);
         dateText.setTextColor(COLOR_TEXT_SUB);
         dateText.setTypeface(Typeface.DEFAULT_BOLD);
-        dateText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.30f);
+        dateText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.29f);
         dateText.setSingleLine(true);
         LinearLayout.LayoutParams dateLp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dateLp.leftMargin = Math.round(screenW * 0.022f);
+        dateLp.leftMargin = Math.round(screenW * 0.018f);
         bar.addView(dateText, dateLp);
 
         sourceBadgeText = new TextView(this);
         sourceBadgeText.setTextColor(0xFF38BDF8);
         sourceBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
-        sourceBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.28f);
+        sourceBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.26f);
         sourceBadgeText.setSingleLine(true);
-        sourceBadgeText.setGravity(Gravity.END);
-        bar.addView(sourceBadgeText, new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams srcLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        srcLp.rightMargin = Math.round(screenW * 0.018f);
+        bar.addView(sourceBadgeText, srcLp);
+
+        volumeText = new TextView(this);
+        volumeText.setTextColor(0xFFE2E8F0);
+        volumeText.setTypeface(Typeface.DEFAULT_BOLD);
+        volumeText.setTextSize(TypedValue.COMPLEX_UNIT_PX, topH * 0.26f);
+        volumeText.setSingleLine(true);
+        volumeText.setGravity(Gravity.END);
+        bar.addView(volumeText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         return bar;
+    }
+
+    private void buildVolumeOsd() {
+        volumeOsdOverlay = new LinearLayout(this);
+        volumeOsdOverlay.setOrientation(LinearLayout.VERTICAL);
+        volumeOsdOverlay.setGravity(Gravity.CENTER_HORIZONTAL);
+        volumeOsdOverlay.setVisibility(View.GONE);
+        int padH = Math.round(screenW * 0.025f);
+        int padV = Math.round(screenH * 0.022f);
+        volumeOsdOverlay.setPadding(padH, padV, padH, padV);
+        volumeOsdOverlay.setBackgroundDrawable(makeCardDrawable(0xE80F172A, 0xFF38BDF8,
+                Math.round(screenH * 0.032f), 3));
+
+        volumeOsdTitle = new TextView(this);
+        volumeOsdTitle.setText("เสียง 0");
+        volumeOsdTitle.setTextColor(Color.WHITE);
+        volumeOsdTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        volumeOsdTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(22f, screenH * 0.062f));
+        volumeOsdTitle.setGravity(Gravity.CENTER);
+        volumeOsdOverlay.addView(volumeOsdTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout track = new LinearLayout(this);
+        track.setOrientation(LinearLayout.HORIZONTAL);
+        int trackH = Math.max(12, Math.round(screenH * 0.032f));
+        track.setBackgroundDrawable(makeCardDrawable(0xFF1E293B, 0xFF475569, trackH / 2, 1));
+        LinearLayout.LayoutParams trackLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, trackH);
+        trackLp.topMargin = Math.max(6, Math.round(screenH * 0.018f));
+
+        volumeOsdFill = new View(this);
+        volumeOsdFill.setBackgroundDrawable(makeCardDrawable(0xFF38BDF8, 0xFF38BDF8, trackH / 2, 0));
+        track.addView(volumeOsdFill, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        volumeOsdEmpty = new View(this);
+        volumeOsdEmpty.setBackgroundColor(Color.TRANSPARENT);
+        track.addView(volumeOsdEmpty, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        volumeOsdOverlay.addView(track, trackLp);
+    }
+
+    private void updateVolumeUi(int vol, int maxVol, boolean muted, boolean showOsd) {
+        int safeMax = Math.max(1, maxVol);
+        int safeVol = Math.max(0, Math.min(safeMax, vol));
+
+        if (volumeText != null) {
+            if (muted) {
+                volumeText.setText("ปิดเสียง");
+                volumeText.setTextColor(0xFFF87171);
+            } else if (vol >= 0) {
+                volumeText.setText("เสียง " + safeVol);
+                volumeText.setTextColor(0xFFE2E8F0);
+            } else {
+                volumeText.setText("");
+            }
+        }
+
+        if (showOsd && volumeOsdOverlay != null && volumeOsdTitle != null) {
+            if (muted) {
+                volumeOsdTitle.setText("ปิดเสียง");
+                volumeOsdTitle.setTextColor(0xFFF87171);
+            } else {
+                volumeOsdTitle.setText("เสียง " + safeVol + " / " + safeMax);
+                volumeOsdTitle.setTextColor(Color.WHITE);
+            }
+            float fillW = muted ? 0f : (float) safeVol;
+            float emptyW = muted ? (float) safeMax : Math.max(0f, (float) (safeMax - safeVol));
+            if (fillW <= 0f && emptyW <= 0f) emptyW = 1f;
+            volumeOsdFill.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, fillW));
+            volumeOsdEmpty.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, emptyW));
+            volumeOsdOverlay.setVisibility(View.VISIBLE);
+            handler.removeCallbacks(hideVolumeOsdRunnable);
+            handler.postDelayed(hideVolumeOsdRunnable, 2500L);
+        }
     }
 
     private void updateTopBarStyle() {
@@ -470,20 +659,17 @@ public class MainActivity extends Activity {
         int dockGap = Math.max(6, Math.round(gap * 0.72f));
 
         if (currentGridMode == Prefs.GRID_MODE_HERO_4) {
-            // Open photo window keeping both children's faces 100% clear
             View openWindow = new View(this);
             openWindow.setBackgroundColor(Color.TRANSPARENT);
             gridContainer.addView(openWindow, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.56f));
 
-            // Full-width Media Control Bar right above the 4 bottom buttons
             int barH = Math.max(48, Math.round(screenH * 0.122f));
             LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, barH);
             barLp.bottomMargin = dockGap;
             gridContainer.addView(buildMediaControlBar(barH, hasPhoto), barLp);
 
-            // 4 Giant Bottom Buttons: YouTube | FM Radio | BT Music | USB Music
             LinearLayout dock = new LinearLayout(this);
             dock.setOrientation(LinearLayout.HORIZONTAL);
             gridContainer.addView(dock, new LinearLayout.LayoutParams(
@@ -493,7 +679,7 @@ public class MainActivity extends Activity {
                     "YouTube", hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            AppLoader.launchYoutube(MainActivity.this);
+                            openYoutube();
                         }
                     }, null), false, true, dockGap);
 
@@ -514,6 +700,7 @@ public class MainActivity extends Activity {
                     }, new View.OnLongClickListener() {
                         @Override
                         public boolean onLongClick(View v) {
+                            if (usbPlayer != null) usbPlayer.pause();
                             handler.removeCallbacks(returnFromBtRunnable);
                             AppLoader.launchBluetoothPairing(MainActivity.this);
                             return true;
@@ -530,7 +717,6 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // 2x2 or 3x2 grid modes (also include a compact media bar at bottom in 2x2 mode)
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
@@ -550,7 +736,7 @@ public class MainActivity extends Activity {
                     "YouTube", "NewPipe / เว็บ", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            AppLoader.launchYoutube(MainActivity.this);
+                            openYoutube();
                         }
                     }, null), false, true);
 
@@ -579,6 +765,7 @@ public class MainActivity extends Activity {
                     }, new View.OnLongClickListener() {
                         @Override
                         public boolean onLongClick(View v) {
+                            if (usbPlayer != null) usbPlayer.pause();
                             handler.removeCallbacks(returnFromBtRunnable);
                             AppLoader.launchBluetoothPairing(MainActivity.this);
                             return true;
@@ -597,6 +784,7 @@ public class MainActivity extends Activity {
                     "AUX", "ช่องต่อสาย", true, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
+                            if (usbPlayer != null) usbPlayer.pause();
                             if (!AppLoader.launchBoundOrCandidate(MainActivity.this,
                                     Prefs.KEY_PKG_AUX, Prefs.AUX_ONLY_CANDIDATES,
                                     "ยังไม่ได้ผูกแอป AUX กดค้างปุ่มพักจอ")) {
@@ -605,12 +793,11 @@ public class MainActivity extends Activity {
                         }
                     }, null), true, false);
         } else {
-            // 2x2 Giant Buttons: YouTube, FM Radio, BT Music, USB Music
             addTileToRow(row1, buildTile(TileIconView.ICON_YOUTUBE, 0xFFEF4444,
                     "YouTube", "NewPipe / เว็บ", false, hasPhoto, new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            AppLoader.launchYoutube(MainActivity.this);
+                            openYoutube();
                         }
                     }, null), false, true);
 
@@ -631,6 +818,7 @@ public class MainActivity extends Activity {
                     }, new View.OnLongClickListener() {
                         @Override
                         public boolean onLongClick(View v) {
+                            if (usbPlayer != null) usbPlayer.pause();
                             handler.removeCallbacks(returnFromBtRunnable);
                             AppLoader.launchBluetoothPairing(MainActivity.this);
                             return true;
@@ -676,6 +864,14 @@ public class MainActivity extends Activity {
         mediaTitleText.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14f, barH * 0.30f));
         mediaTitleText.setSingleLine(true);
         mediaTitleText.setEllipsize(TextUtils.TruncateAt.END);
+        mediaTitleText.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if ("usb".equals(activeSource) && Prefs.isBuiltinUsbPlayer(MainActivity.this)) {
+                    openUsbMusic();
+                }
+            }
+        });
         bar.addView(mediaTitleText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
@@ -861,6 +1057,10 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    // -------------------------------------------------------------------------
+    // Source Actions & Media Control Routing
+    // -------------------------------------------------------------------------
+
     private void syncFromFytBridge() {
         if (fytBridge == null) return;
         int src = fytBridge.getFytSource();
@@ -873,17 +1073,32 @@ public class MainActivity extends Activity {
         }
         updateSourceBadge();
 
-        String title = fytBridge.getBtTitle();
-        String artist = fytBridge.getBtArtist();
-        if (!title.isEmpty() && (src == FytBridge.SRC_BT_MUSIC || "bt".equals(activeSource) || fytBridge.isBtConnected())) {
-            nowPlayingTitle = artist.isEmpty() ? title : (title + " - " + artist);
-            if (mediaTitleText != null) {
-                mediaTitleText.setText(nowPlayingTitle);
+        boolean usbPlaying = (usbPlayer != null && usbPlayer.isPlaying());
+        if (!usbPlaying) {
+            String title = fytBridge.getBtTitle();
+            String artist = fytBridge.getBtArtist();
+            if (!title.isEmpty() && (src == FytBridge.SRC_BT_MUSIC || "bt".equals(activeSource) || fytBridge.isBtConnected())) {
+                nowPlayingTitle = artist.isEmpty() ? title : (title + " - " + artist);
+                if (mediaTitleText != null) {
+                    mediaTitleText.setText(nowPlayingTitle);
+                }
             }
         }
     }
 
     private void handleMediaButton(int dir) {
+        // Built-in USB music player takes priority when active
+        if (Prefs.isBuiltinUsbPlayer(this) && usbPlayer != null
+                && (usbPlayer.isPlaying() || ("usb".equals(activeSource) && !usbPlayer.getTracks().isEmpty()))) {
+            if (fytBridge != null && fytBridge.getFytSource() != FytBridge.SRC_ANDROID_APP) {
+                fytBridge.activateAndroidAudioSource();
+            }
+            if (dir < 0) usbPlayer.prev();
+            else if (dir > 0) usbPlayer.next();
+            else usbPlayer.togglePlayPause();
+            return;
+        }
+
         int keyCode = (dir < 0) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
                 : (dir > 0 ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
 
@@ -907,14 +1122,19 @@ public class MainActivity extends Activity {
             return;
         }
 
-        // Fallback when source isn't known yet: try BT IPC if connected + standard media keys
         if (fytBridge != null && fytBridge.isBtConnected()) {
             fytBridge.controlBtMusic(dir);
         }
         AppLoader.sendMediaControl(this, keyCode, activeSource);
     }
 
+    private void openYoutube() {
+        if (usbPlayer != null) usbPlayer.pause();
+        AppLoader.launchYoutube(this);
+    }
+
     private void openBtMusic() {
+        if (usbPlayer != null) usbPlayer.pause();
         activeSource = "bt";
         if (fytBridge != null && !fytBridge.getBtTitle().isEmpty()) {
             String t = fytBridge.getBtTitle();
@@ -928,13 +1148,11 @@ public class MainActivity extends Activity {
             mediaTitleText.setText(nowPlayingTitle);
         }
 
-        // Native FYT switch directly to BT Music source on the home screen (zero blue screen flash!)
         if (fytBridge != null && fytBridge.activateBtMusicSource()) {
             AppLoader.toast(this, "สลับเสียงไปเพลง Bluetooth แล้ว");
             return;
         }
 
-        // Fallback when toolkit service isn't bound yet
         boolean launched = AppLoader.launchBluetoothMusic(this);
         if (launched && Prefs.isAutoReturnBt(this)) {
             handler.removeCallbacks(returnFromBtRunnable);
@@ -943,20 +1161,31 @@ public class MainActivity extends Activity {
     }
 
     private void openUsbMusic() {
-        activeSource = "usb";
-        nowPlayingTitle = "เพลง USB (กด < ▶⏸ >)";
-        updateSourceBadge();
-        if (mediaTitleText != null) {
-            mediaTitleText.setText(nowPlayingTitle);
+        if (!Prefs.isBuiltinUsbPlayer(this)) {
+            activeSource = "usb";
+            nowPlayingTitle = "เพลง USB (กด < ▶⏸ >)";
+            updateSourceBadge();
+            if (mediaTitleText != null) mediaTitleText.setText(nowPlayingTitle);
+            if (!AppLoader.launchBoundOrCandidate(this,
+                    Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES,
+                    "ยังไม่ได้ผูกแอปเพลง USB กดค้างปุ่มพักจอ")) {
+                showAppDrawer();
+            }
+            return;
         }
-        if (!AppLoader.launchBoundOrCandidate(this,
-                Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES,
-                "ยังไม่ได้ผูกแอปเพลง USB กดค้างปุ่มพักจอ")) {
-            showAppDrawer();
+
+        String perm = (Build.VERSION.SDK_INT >= 33)
+                ? Manifest.permission.READ_MEDIA_AUDIO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+        if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{perm}, REQ_STORAGE_PERM);
+            return;
         }
+        showUsbOverlay(usbTracksView.isEmpty());
     }
 
     private void openRadio() {
+        if (usbPlayer != null) usbPlayer.pause();
         activeSource = "radio";
         updateSourceBadge();
         if (!AppLoader.launchBoundOrCandidate(this,
@@ -981,6 +1210,247 @@ public class MainActivity extends Activity {
             sourceBadgeText.setText("");
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Built-in USB Music Overlay (Playlist + Play All + Shuffle + Rescan)
+    // -------------------------------------------------------------------------
+
+    private void buildUsbOverlay() {
+        usbOverlay = new FrameLayout(this);
+        usbOverlay.setBackgroundColor(0xFF0A0D12);
+        usbOverlay.setVisibility(View.GONE);
+        usbOverlay.setClickable(true);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(gap, gap, gap, gap);
+        usbOverlay.addView(col, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Header Row
+        LinearLayout hdr = new LinearLayout(this);
+        hdr.setOrientation(LinearLayout.HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        int hdrH = Math.max(54, Math.round(screenH * 0.130f));
+
+        usbHeaderTitle = new TextView(this);
+        usbHeaderTitle.setText("เพลงใน USB");
+        usbHeaderTitle.setTextColor(0xFFFBBF24);
+        usbHeaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        usbHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, hdrH * 0.36f);
+        usbHeaderTitle.setSingleLine(true);
+        usbHeaderTitle.setEllipsize(TextUtils.TruncateAt.END);
+        hdr.addView(usbHeaderTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        int btnH = Math.round(hdrH * 0.80f);
+        int bGap = Math.max(6, Math.round(gap * 0.8f));
+
+        TextView playAllBtn = makeUsbActionBtn("เล่นทั้งหมด", 0xFF15803D, 0xFF16A34A, hdrH);
+        playAllBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (usbPlayer.getTracks().isEmpty()) {
+                    AppLoader.toast(MainActivity.this, "ยังไม่มีเพลงให้เล่น");
+                    return;
+                }
+                if (fytBridge != null) fytBridge.activateAndroidAudioSource();
+                usbPlayer.playAll();
+                hideUsbOverlay();
+            }
+        });
+        LinearLayout.LayoutParams paLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH);
+        paLp.rightMargin = bGap;
+        hdr.addView(playAllBtn, paLp);
+
+        usbShuffleBtn = makeUsbActionBtn(
+                usbPlayer.isShuffle() ? "สุ่ม: เปิด" : "สุ่ม: ปิด",
+                0xFF1D4ED8, 0xFF2563EB, hdrH);
+        usbShuffleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean next = !usbPlayer.isShuffle();
+                usbPlayer.setShuffle(next);
+                usbShuffleBtn.setText(next ? "สุ่ม: เปิด" : "สุ่ม: ปิด");
+            }
+        });
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH);
+        shLp.rightMargin = bGap;
+        hdr.addView(usbShuffleBtn, shLp);
+
+        TextView scanBtn = makeUsbActionBtn("สแกนใหม่", 0xFF334155, 0xFF475569, hdrH);
+        scanBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (usbEmptyText != null) {
+                    usbEmptyText.setText("กำลังค้นหาเพลงใน USB...");
+                    usbEmptyText.setVisibility(View.VISIBLE);
+                }
+                usbPlayer.scanAsync();
+            }
+        });
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH);
+        scLp.rightMargin = bGap;
+        hdr.addView(scanBtn, scLp);
+
+        TextView closeBtn = makeUsbActionBtn("ปิด", 0xFFB91C1C, 0xFFDC2626, hdrH);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideUsbOverlay();
+            }
+        });
+        hdr.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH));
+
+        col.addView(hdr, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
+
+        // Body: Empty state + ListView
+        FrameLayout body = new FrameLayout(this);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        bodyLp.topMargin = gap;
+        col.addView(body, bodyLp);
+
+        usbEmptyText = new TextView(this);
+        usbEmptyText.setText("กำลังค้นหาเพลงใน USB...");
+        usbEmptyText.setTextColor(COLOR_TEXT_SUB);
+        usbEmptyText.setTypeface(Typeface.DEFAULT_BOLD);
+        usbEmptyText.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(18f, screenH * 0.048f));
+        usbEmptyText.setGravity(Gravity.CENTER);
+        body.addView(usbEmptyText, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        usbListView = new ListView(this);
+        usbListView.setDivider(null);
+        usbListView.setDividerHeight(Math.max(6, gap));
+        usbListView.setCacheColorHint(Color.TRANSPARENT);
+        usbAdapter = new UsbTrackAdapter();
+        usbListView.setAdapter(usbAdapter);
+        usbListView.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (fytBridge != null) fytBridge.activateAndroidAudioSource();
+                usbPlayer.playIndex(position);
+                hideUsbOverlay();
+            }
+        });
+        body.addView(usbListView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private TextView makeUsbActionBtn(String text, int bg, int bgPressed, int hdrH) {
+        TextView btn = new TextView(this);
+        btn.setText(text);
+        btn.setTextColor(Color.WHITE);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14f, hdrH * 0.28f));
+        btn.setGravity(Gravity.CENTER);
+        int hPad = Math.max(12, Math.round(screenW * 0.018f));
+        btn.setPadding(hPad, 0, hPad, 0);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setBackgroundDrawable(makeButtonBg(bg, bgPressed, 0xFF94A3B8, Math.round(hdrH * 0.20f), 2));
+        return btn;
+    }
+
+    private void showUsbOverlay(boolean rescan) {
+        if (usbShuffleBtn != null) {
+            usbShuffleBtn.setText(usbPlayer.isShuffle() ? "สุ่ม: เปิด" : "สุ่ม: ปิด");
+        }
+        usbOverlay.setVisibility(View.VISIBLE);
+        if (rescan) {
+            if (usbEmptyText != null) {
+                usbEmptyText.setText("กำลังค้นหาเพลงใน USB...");
+                usbEmptyText.setVisibility(View.VISIBLE);
+            }
+            if (usbListView != null) usbListView.setVisibility(View.GONE);
+            usbPlayer.scanAsync();
+        } else if (usbAdapter != null) {
+            usbAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private void hideUsbOverlay() {
+        if (usbOverlay != null) {
+            usbOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    private final class UsbTrackAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return usbTracksView.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return usbTracksView.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            LinearLayout row;
+            TextView titleTv;
+            TextView subTv;
+
+            if (convertView instanceof LinearLayout && convertView.getTag() instanceof TextView[]) {
+                row = (LinearLayout) convertView;
+                TextView[] holder = (TextView[]) row.getTag();
+                titleTv = holder[0];
+                subTv = holder[1];
+            } else {
+                row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                int padH = Math.max(14, Math.round(screenW * 0.022f));
+                int padV = Math.max(10, Math.round(screenH * 0.020f));
+                row.setPadding(padH, padV, padH, padV);
+
+                titleTv = new TextView(MainActivity.this);
+                titleTv.setTypeface(Typeface.DEFAULT_BOLD);
+                titleTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(18f, screenH * 0.044f));
+                titleTv.setSingleLine(true);
+                titleTv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(titleTv);
+
+                subTv = new TextView(MainActivity.this);
+                subTv.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(13f, screenH * 0.030f));
+                subTv.setSingleLine(true);
+                subTv.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(subTv);
+
+                row.setTag(new TextView[]{titleTv, subTv});
+            }
+
+            UsbMusicPlayer.Track t = usbTracksView.get(position);
+            boolean active = (position == usbPlayer.getCurrentIndex());
+            int rad = Math.round(screenH * 0.024f);
+            if (active) {
+                row.setBackgroundDrawable(makeCardDrawable(0xFF1E3A5F, 0xFF38BDF8, rad, 2));
+                titleTv.setTextColor(0xFF7DD3FC);
+                titleTv.setText((usbPlayer.isPlaying() ? "กำลังเล่น • " : "หยุดอยู่ • ") + t.title);
+                subTv.setTextColor(0xFFBAE6FD);
+            } else {
+                row.setBackgroundDrawable(makeCardDrawable(COLOR_CARD_SOLID, COLOR_BORDER, rad, 2));
+                titleTv.setTextColor(COLOR_TEXT_MAIN);
+                titleTv.setText(t.title);
+                subTv.setTextColor(COLOR_TEXT_SUB);
+            }
+            subTv.setText(t.folder);
+            return row;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Right Control Rail
+    // -------------------------------------------------------------------------
 
     private View buildRightRail() {
         LinearLayout rail = new LinearLayout(this);
@@ -1378,20 +1848,27 @@ public class MainActivity extends Activity {
     }
 
     // -------------------------------------------------------------------------
-    // System Controls: Volume (enhanced FYT MCU attempts), Wi-Fi, Clock, Sleep
+    // System Controls: Volume (+ live OSD), Wi-Fi, Clock, Sleep
     // -------------------------------------------------------------------------
 
     private void adjustVolume(boolean up) {
-        // Primary: REAL FYT MCU amplifier volume via com.syu.ms.toolkit MODULE_SOUND
         if (fytBridge != null && fytBridge.adjustMcuVolume(up)) {
+            int cur = fytBridge.getMcuVol();
+            int max = fytBridge.getMcuMaxVol();
+            if (cur >= 0) {
+                int preview = Math.max(0, Math.min(max, cur + (up ? 1 : -1)));
+                updateVolumeUi(preview, max, false, true);
+            }
             return;
         }
 
-        // Fallback for non-FYT devices or while toolkit service is reconnecting
         int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
         if (audioManager != null) {
             try {
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                updateVolumeUi(cur, max, false, true);
             } catch (Throwable ignored) {
             }
         }

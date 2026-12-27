@@ -76,7 +76,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.3)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.4)");
         title.setTextColor(COLOR_TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(26));
@@ -191,6 +191,19 @@ public class SettingsActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         Prefs.setAutoReturnBt(SettingsActivity.this, !Prefs.isAutoReturnBt(SettingsActivity.this));
+                        rebuildRows();
+                    }
+                });
+
+        boolean builtinUsb = Prefs.isBuiltinUsbPlayer(this);
+        addRow("ตัวเล่นเพลง USB",
+                builtinUsb ? "ใช้ตัวเล่นในแอปนี้ (เปิดรายชื่อเพลง ไม่เด้งหน้าฟ้า)"
+                        : "เปิดแอปเครื่องเล่นเพลงเดิมของจอ",
+                0xFFFBBF24,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setBuiltinUsbPlayer(SettingsActivity.this, !Prefs.isBuiltinUsbPlayer(SettingsActivity.this));
                         rebuildRows();
                     }
                 });

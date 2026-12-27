@@ -17,6 +17,9 @@ public final class Prefs {
     public static final String KEY_BG_MODE = "bg_mode";
     public static final String KEY_BG_DIM = "bg_dim";
     public static final String KEY_AUTO_RETURN_BT = "auto_return_bt";
+    public static final String KEY_BUILTIN_USB_PLAYER = "builtin_usb_player";
+    public static final String KEY_USB_SHUFFLE = "usb_shuffle";
+    public static final String KEY_USB_LAST_PATH = "usb_last_path";
     public static final String KEY_PKG_MAP = "pkg_map";
     public static final String KEY_PKG_BROWSER = "pkg_browser";
     public static final String KEY_YOUTUBE_URL = "youtube_url";
@@ -172,6 +175,31 @@ public final class Prefs {
 
     public static void setAutoReturnBt(Context ctx, boolean enabled) {
         sp(ctx).edit().putBoolean(KEY_AUTO_RETURN_BT, enabled).apply();
+    }
+
+    public static boolean isBuiltinUsbPlayer(Context ctx) {
+        return sp(ctx).getBoolean(KEY_BUILTIN_USB_PLAYER, true);
+    }
+
+    public static void setBuiltinUsbPlayer(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_BUILTIN_USB_PLAYER, enabled).apply();
+    }
+
+    public static boolean isUsbShuffle(Context ctx) {
+        return sp(ctx).getBoolean(KEY_USB_SHUFFLE, false);
+    }
+
+    public static void setUsbShuffle(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_USB_SHUFFLE, enabled).apply();
+    }
+
+    public static String getUsbLastPath(Context ctx) {
+        String p = sp(ctx).getString(KEY_USB_LAST_PATH, "");
+        return p != null ? p : "";
+    }
+
+    public static void setUsbLastPath(Context ctx, String path) {
+        sp(ctx).edit().putString(KEY_USB_LAST_PATH, path != null ? path : "").apply();
     }
 
     public static File getCustomBgFile(Context ctx) {

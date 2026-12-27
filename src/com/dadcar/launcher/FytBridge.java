@@ -13,13 +13,14 @@ import android.os.RemoteException;
 
 /**
  * Native FYT/SYU Sofia 3GR Binder IPC bridge via zero-permission com.syu.ms.toolkit service.
- * Drives REAL MCU amplifier volume, Bluetooth Music playback & metadata, active source switching,
- * and stock com.syu.music USB playback controls — pure Android API 23 Java, zero external deps.
+ * Drives REAL MCU amplifier volume + live U_VOL/U_MUTE readback, Bluetooth Music playback & metadata,
+ * active source switching (BT / Android), and stock com.syu.music USB fallback controls.
  */
 public final class FytBridge implements ServiceConnection {
 
     public interface Listener {
         void onFytStateChanged();
+        void onFytVolumeChanged(int vol, int maxVol, boolean muted, boolean showOsd);
     }
 
     private static final String MS_PKG = "com.syu.ms";
@@ -43,11 +44,15 @@ public final class FytBridge implements ServiceConnection {
     public static final int SRC_DVD = 4;
     public static final int SRC_AUX = 5;
     public static final int SRC_USB_MUSIC = 8;
+    public static final int SRC_ANDROID_APP = 10;
 
-    // Sound module command constants (FinalSound)
+    // Sound module command & update constants (FinalSound)
     private static final int SOUND_C_VOL = 0;
+    private static final int SOUND_U_VOL = 2;
+    private static final int SOUND_U_MUTE = 3;
     private static final int SOUND_VOL_UP = -1;
     private static final int SOUND_VOL_DOWN = -2;
+    private static final int[] SOUND_CODES = {SOUND_U_VOL, SOUND_U_MUTE};
 
     // BT module update codes
     private static final int BT_U_TITLE = 0;
@@ -79,6 +84,11 @@ public final class FytBridge implements ServiceConnection {
     private volatile String btArtist = "";
     private volatile int btPlayState = -1;
     private volatile int btA2dpState = -1;
+
+    private volatile int mcuVol = -1;
+    private volatile int mcuMaxVol = 36;
+    private volatile boolean mcuMuted = false;
+    private volatile boolean initialVolReceived = false;
 
     private final IBinder.DeathRecipient deathRecipient = new IBinder.DeathRecipient() {
         @Override
@@ -146,6 +156,29 @@ public final class FytBridge implements ServiceConnection {
         }
     };
 
+    private final Binder soundCallback = new Binder() {
+        @Override
+        protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
+            if (code == INTERFACE_TRANSACTION) {
+                if (reply != null) reply.writeString(D_CALLBACK);
+                return true;
+            }
+            if (code == 1) {
+                try {
+                    data.enforceInterface(D_CALLBACK);
+                    int updateCode = data.readInt();
+                    int[] ints = data.createIntArray();
+                    if (ints != null && ints.length > 0) {
+                        onSoundUpdate(updateCode, ints[0]);
+                    }
+                } catch (Throwable ignored) {
+                }
+                return true;
+            }
+            return super.onTransact(code, data, reply, flags);
+        }
+    };
+
     public FytBridge(Context ctx, Listener listener) {
         this.appCtx = ctx.getApplicationContext();
         this.listener = listener;
@@ -176,6 +209,18 @@ public final class FytBridge implements ServiceConnection {
         return fytSource;
     }
 
+    public int getMcuVol() {
+        return mcuVol;
+    }
+
+    public int getMcuMaxVol() {
+        return mcuMaxVol;
+    }
+
+    public boolean isMcuMuted() {
+        return mcuMuted;
+    }
+
     public String getBtTitle() {
         return btTitle != null ? btTitle : "";
     }
@@ -186,16 +231,6 @@ public final class FytBridge implements ServiceConnection {
 
     public boolean isBtConnected() {
         return btA2dpState == 2 || (btTitle != null && !btTitle.isEmpty() && btA2dpState != 0);
-    }
-
-    public String getStatusSummary() {
-        if (!fytPresent) return "ไม่พบ com.syu.ms";
-        return (isConnected() ? "เชื่อมต่อแล้ว" : "กำลังเชื่อมต่อ")
-                + " (Main=" + (modMain != null ? "OK" : "-")
-                + ", BT=" + (modBt != null ? "OK" : "-")
-                + ", Sound=" + (modSound != null ? "OK" : "-")
-                + ", src=" + fytSource
-                + ", a2dp=" + btA2dpState + ")";
     }
 
     /** Adjusts the real hardware MCU amplifier volume via MODULE_SOUND (C_VOL=0, -1=UP, -2=DOWN). */
@@ -212,6 +247,18 @@ public final class FytBridge implements ServiceConnection {
         boolean ok = sendCmd(m, 0, new int[]{SRC_BT_MUSIC});
         if (ok) {
             fytSource = SRC_BT_MUSIC;
+            notifyListener();
+        }
+        return ok;
+    }
+
+    /** Switches MCU active audio source to Android third-party audio (10) for built-in USB player. */
+    public boolean activateAndroidAudioSource() {
+        IBinder m = modMain;
+        if (m == null) return false;
+        boolean ok = sendCmd(m, 0, new int[]{SRC_ANDROID_APP});
+        if (ok) {
+            fytSource = SRC_ANDROID_APP;
             notifyListener();
         }
         return ok;
@@ -291,6 +338,7 @@ public final class FytBridge implements ServiceConnection {
     private void unbindInternal() {
         IBinder mm = modMain;
         IBinder mb = modBt;
+        IBinder ms = modSound;
         IBinder tk = toolkitBinder;
         modMain = null;
         modBt = null;
@@ -303,6 +351,11 @@ public final class FytBridge implements ServiceConnection {
         if (mb != null) {
             for (int i = 0; i < BT_CODES.length; i++) {
                 sendRegister(mb, btCallback, 4, BT_CODES[i], false);
+            }
+        }
+        if (ms != null) {
+            for (int i = 0; i < SOUND_CODES.length; i++) {
+                sendRegister(ms, soundCallback, 4, SOUND_CODES[i], false);
             }
         }
         if (tk != null) {
@@ -324,6 +377,7 @@ public final class FytBridge implements ServiceConnection {
     public void onServiceConnected(ComponentName name, IBinder service) {
         if (closed || service == null) return;
         toolkitBinder = service;
+        initialVolReceived = false;
         try {
             service.linkToDeath(deathRecipient, 0);
         } catch (Throwable ignored) {
@@ -339,6 +393,11 @@ public final class FytBridge implements ServiceConnection {
         if (modBt != null) {
             for (int i = 0; i < BT_CODES.length; i++) {
                 sendRegister(modBt, btCallback, 3, BT_CODES[i], true);
+            }
+        }
+        if (modSound != null) {
+            for (int i = 0; i < SOUND_CODES.length; i++) {
+                sendRegister(modSound, soundCallback, 3, SOUND_CODES[i], true);
             }
         }
         notifyListener();
@@ -433,6 +492,26 @@ public final class FytBridge implements ServiceConnection {
         notifyListener();
     }
 
+    private void onSoundUpdate(int code, int val) {
+        boolean showOsd = initialVolReceived;
+        if (code == SOUND_U_VOL) {
+            if (val >= 0 && val <= 100) {
+                if (val > mcuMaxVol) {
+                    mcuMaxVol = val;
+                }
+                boolean changed = (val != mcuVol);
+                mcuVol = val;
+                initialVolReceived = true;
+                notifyVolume(mcuVol, mcuMaxVol, mcuMuted, showOsd && changed);
+            }
+        } else if (code == SOUND_U_MUTE) {
+            boolean muted = (val != 0);
+            boolean changed = (muted != mcuMuted);
+            mcuMuted = muted;
+            notifyVolume(mcuVol, mcuMaxVol, mcuMuted, showOsd && changed);
+        }
+    }
+
     private void notifyListener() {
         if (closed || listener == null) return;
         ui.post(new Runnable() {
@@ -440,6 +519,18 @@ public final class FytBridge implements ServiceConnection {
             public void run() {
                 if (!closed && listener != null) {
                     listener.onFytStateChanged();
+                }
+            }
+        });
+    }
+
+    private void notifyVolume(final int vol, final int maxVol, final boolean muted, final boolean showOsd) {
+        if (closed || listener == null) return;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!closed && listener != null) {
+                    listener.onFytVolumeChanged(vol, maxVol, muted, showOsd);
                 }
             }
         });
