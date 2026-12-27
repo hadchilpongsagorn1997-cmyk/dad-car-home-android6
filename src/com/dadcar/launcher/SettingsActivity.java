@@ -76,7 +76,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.2)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.3)");
         title.setTextColor(COLOR_TEXT);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(26));
@@ -183,9 +183,9 @@ public class SettingsActivity extends Activity {
                 });
 
         boolean autoRet = Prefs.isAutoReturnBt(this);
-        addRow("เด้งกลับหน้ารูปหลานหลังกด 'เพลง BT'",
-                autoRet ? "เปิดอยู่: เปิดหน้าเพลงบลูทูธปลุกเสียง 1 วิ แล้วเด้งกลับมาหน้ารูปหลาน"
-                        : "ปิดอยู่: กดแล้วค้างอยู่ที่หน้าเพลงบลูทูธ",
+        addRow("เด้งกลับหน้ารูปหลานหลังกด 'เพลง BT' (โหมดสำรอง)",
+                autoRet ? "บนจอ FYT จะสลับเสียงทันทีไม่เด้งหน้าฟ้า (เปิดสำรองไว้เผื่อเชื่อม MCU ไม่ติด)"
+                        : "ปิดอยู่: กดแล้วค้างอยู่ที่หน้าเพลงบลูทูธหากเชื่อม MCU ไม่ติด",
                 0xFF60A5FA,
                 new View.OnClickListener() {
                     @Override

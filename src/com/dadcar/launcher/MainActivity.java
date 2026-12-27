@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
     private AudioManager audioManager;
     private WifiManager wifiManager;
     private ConnectivityManager connectivityManager;
-    private boolean hasFytMs = false;
+    private FytBridge fytBridge;
     private boolean receiversRegistered = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -154,7 +154,13 @@ public class MainActivity extends Activity {
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
-        hasFytMs = AppLoader.isPackageInstalled(this, "com.syu.ms");
+        fytBridge = new FytBridge(this, new FytBridge.Listener() {
+            @Override
+            public void onFytStateChanged() {
+                syncFromFytBridge();
+            }
+        });
+        fytBridge.start();
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
         screenW = Math.max(dm.widthPixels, 480);
@@ -227,6 +233,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        if (fytBridge != null) {
+            fytBridge.stop();
+        }
         unregisterReceivers();
         releaseBgBitmap();
         super.onDestroy();
@@ -677,7 +686,7 @@ public class MainActivity extends Activity {
         View prevBtn = makeMediaBtn(TileIconView.ICON_PREV, COLOR_TEXT_MAIN, btnW, btnH, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                AppLoader.sendMediaControl(MainActivity.this, KeyEvent.KEYCODE_MEDIA_PREVIOUS, activeSource);
+                handleMediaButton(-1);
             }
         });
         LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(btnW, btnH);
@@ -687,7 +696,7 @@ public class MainActivity extends Activity {
         View playBtn = makeMediaBtn(TileIconView.ICON_PLAY_PAUSE, 0xFF38BDF8, btnW, btnH, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                AppLoader.sendMediaControl(MainActivity.this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, activeSource);
+                handleMediaButton(0);
             }
         });
         LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(btnW, btnH);
@@ -697,7 +706,7 @@ public class MainActivity extends Activity {
         View nextBtn = makeMediaBtn(TileIconView.ICON_NEXT, COLOR_TEXT_MAIN, btnW, btnH, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                AppLoader.sendMediaControl(MainActivity.this, KeyEvent.KEYCODE_MEDIA_NEXT, activeSource);
+                handleMediaButton(1);
             }
         });
         LinearLayout.LayoutParams nextLp = new LinearLayout.LayoutParams(btnW, btnH);
@@ -852,13 +861,80 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    private void syncFromFytBridge() {
+        if (fytBridge == null) return;
+        int src = fytBridge.getFytSource();
+        if (src == FytBridge.SRC_BT_MUSIC) {
+            activeSource = "bt";
+        } else if (src == FytBridge.SRC_USB_MUSIC) {
+            activeSource = "usb";
+        } else if (src == FytBridge.SRC_RADIO) {
+            activeSource = "radio";
+        }
+        updateSourceBadge();
+
+        String title = fytBridge.getBtTitle();
+        String artist = fytBridge.getBtArtist();
+        if (!title.isEmpty() && (src == FytBridge.SRC_BT_MUSIC || "bt".equals(activeSource) || fytBridge.isBtConnected())) {
+            nowPlayingTitle = artist.isEmpty() ? title : (title + " - " + artist);
+            if (mediaTitleText != null) {
+                mediaTitleText.setText(nowPlayingTitle);
+            }
+        }
+    }
+
+    private void handleMediaButton(int dir) {
+        int keyCode = (dir < 0) ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                : (dir > 0 ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+
+        int fytSrc = (fytBridge != null) ? fytBridge.getFytSource() : -1;
+        boolean useBt = (fytSrc == FytBridge.SRC_BT_MUSIC) || (fytSrc < 0 && "bt".equals(activeSource));
+        boolean useUsb = (fytSrc == FytBridge.SRC_USB_MUSIC) || (fytSrc < 0 && "usb".equals(activeSource));
+
+        if (useBt) {
+            boolean sent = (fytBridge != null) && fytBridge.controlBtMusic(dir);
+            if (!sent) {
+                AppLoader.sendMediaControl(this, keyCode, "bt");
+            }
+            return;
+        }
+
+        if (useUsb) {
+            boolean sent = (fytBridge != null) && fytBridge.controlUsbMusic(dir);
+            if (!sent) {
+                AppLoader.sendMediaControl(this, keyCode, "usb");
+            }
+            return;
+        }
+
+        // Fallback when source isn't known yet: try BT IPC if connected + standard media keys
+        if (fytBridge != null && fytBridge.isBtConnected()) {
+            fytBridge.controlBtMusic(dir);
+        }
+        AppLoader.sendMediaControl(this, keyCode, activeSource);
+    }
+
     private void openBtMusic() {
         activeSource = "bt";
-        nowPlayingTitle = "เพลง Bluetooth (กด < ▶⏸ >)";
+        if (fytBridge != null && !fytBridge.getBtTitle().isEmpty()) {
+            String t = fytBridge.getBtTitle();
+            String a = fytBridge.getBtArtist();
+            nowPlayingTitle = a.isEmpty() ? t : (t + " - " + a);
+        } else {
+            nowPlayingTitle = "เพลง Bluetooth (กด < ▶⏸ >)";
+        }
         updateSourceBadge();
         if (mediaTitleText != null) {
             mediaTitleText.setText(nowPlayingTitle);
         }
+
+        // Native FYT switch directly to BT Music source on the home screen (zero blue screen flash!)
+        if (fytBridge != null && fytBridge.activateBtMusicSource()) {
+            AppLoader.toast(this, "สลับเสียงไปเพลง Bluetooth แล้ว");
+            return;
+        }
+
+        // Fallback when toolkit service isn't bound yet
         boolean launched = AppLoader.launchBluetoothMusic(this);
         if (launched && Prefs.isAutoReturnBt(this)) {
             handler.removeCallbacks(returnFromBtRunnable);
@@ -1306,32 +1382,14 @@ public class MainActivity extends Activity {
     // -------------------------------------------------------------------------
 
     private void adjustVolume(boolean up) {
-        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
-        int keyCode = up ? KeyEvent.KEYCODE_VOLUME_UP : KeyEvent.KEYCODE_VOLUME_DOWN;
+        // Primary: REAL FYT MCU amplifier volume via com.syu.ms.toolkit MODULE_SOUND
+        if (fytBridge != null && fytBridge.adjustMcuVolume(up)) {
+            return;
+        }
 
-        if (hasFytMs) {
-            // Try FYT/SYU MCU volume broadcasts + media key event first without showing black Android slider
-            try {
-                sendBroadcast(new Intent(up ? "com.syu.ms.action.VOLUME_UP" : "com.syu.ms.action.VOLUME_DOWN"));
-            } catch (Throwable ignored) {
-            }
-            try {
-                sendBroadcast(new Intent(up ? "com.syu.ms.action.VOL_UP" : "com.syu.ms.action.VOL_DOWN"));
-            } catch (Throwable ignored) {
-            }
-            if (audioManager != null) {
-                try {
-                    long now = SystemClock.uptimeMillis();
-                    audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
-                    audioManager.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
-                } catch (Throwable ignored) {
-                }
-                try {
-                    audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, 0);
-                } catch (Throwable ignored) {
-                }
-            }
-        } else if (audioManager != null) {
+        // Fallback for non-FYT devices or while toolkit service is reconnecting
+        int dir = up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
+        if (audioManager != null) {
             try {
                 audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
             } catch (Throwable ignored) {

@@ -46,8 +46,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 23 \
     --target-sdk-version 33 \
-    --version-code 3 \
-    --version-name "1.2.0" \
+    --version-code 4 \
+    --version-name "1.3.0" \
     --auto-add-overlay \
     "$BUILD_OUT/res_flat/resources.zip"
 
@@ -77,23 +77,29 @@ javac \
 # 6. Zipalign APK
 "$BUILD_TOOLS/zipalign" -f 4 "$BUILD_OUT/unaligned.apk" "$BUILD_OUT/aligned.apk"
 
-# 7. Sign APK with BOTH v1 (required for Android 6.0.1) and v2 schemes
+# 7. Sign APK with persistent keystore (from CARHOME_KEYSTORE_B64 secret if provided)
 KEYSTORE="$ROOT_DIR/carhome-release.keystore"
-if [[ ! -f "$KEYSTORE" ]]; then
-    keytool -genkeypair -v \
-        -keystore "$KEYSTORE" \
-        -alias carhome \
-        -keyalg RSA -keysize 2048 -validity 10000 \
-        -storepass carhome123 -keypass carhome123 \
-        -dname "CN=CarHome Launcher, OU=Personal, O=DadCar, L=Bangkok, C=TH" > /dev/null 2>&1
+if [[ -n "${CARHOME_KEYSTORE_B64:-}" ]]; then
+    KEYSTORE="$ROOT_DIR/carhome-release.p12"
+    echo "$CARHOME_KEYSTORE_B64" | base64 -d > "$KEYSTORE"
+    SIGN_ALIAS_ARGS=()
+else
+    if [[ ! -f "$KEYSTORE" ]]; then
+        keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -alias carhome \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass carhome123 -keypass carhome123 \
+            -dname "CN=CarHome Launcher, OU=Personal, O=DadCar, L=Bangkok, C=TH" > /dev/null 2>&1
+    fi
+    SIGN_ALIAS_ARGS=(--ks-key-alias carhome --key-pass pass:carhome123)
 fi
 
-FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.2-android6+.apk"
+FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.3-android6+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
-    --ks-key-alias carhome \
     --ks-pass pass:carhome123 \
-    --key-pass pass:carhome123 \
+    "${SIGN_ALIAS_ARGS[@]}" \
     --v1-signing-enabled true \
     --v2-signing-enabled true \
     --out "$FINAL_APK" \

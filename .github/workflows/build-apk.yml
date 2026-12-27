@@ -33,6 +33,8 @@ jobs:
           test -x "$SDK/build-tools/35.0.0/aapt2"
 
       - name: Build and sign APK
+        env:
+          CARHOME_KEYSTORE_B64: ${{ secrets.CARHOME_KEYSTORE_B64 }}
         run: |
           sed -i 's/\r$//' build_apk.sh
           chmod +x build_apk.sh
@@ -42,5 +44,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: CarHome-DadCar-APK
-          path: CarHome-DadCar-v1.2-android6+.apk
+          path: CarHome-DadCar-v1.3-android6+.apk
           if-no-files-found: error
