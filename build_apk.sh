@@ -46,9 +46,10 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 23 \
     --target-sdk-version 33 \
-    --version-code 6 \
-    --version-name "1.5.0" \
+    --version-code 7 \
+    --version-name "1.6.0" \
     --auto-add-overlay \
+    -A "$ROOT_DIR/assets" \
     "$BUILD_OUT/res_flat/resources.zip"
 
 # 3. Compile pure Java sources (Java 8 bytecode, UTF-8 for Thai strings)
@@ -95,7 +96,7 @@ else
     SIGN_ALIAS_ARGS=(--ks-key-alias carhome --key-pass pass:carhome123)
 fi
 
-FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.5-android6+.apk"
+FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.6-android6+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-pass pass:carhome123 \
@@ -104,6 +105,10 @@ FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.5-android6+.apk"
     --v2-signing-enabled true \
     --out "$FINAL_APK" \
     "$BUILD_OUT/aligned.apk"
+
+echo "==> Verifying bundled Prompt fonts..."
+unzip -l "$FINAL_APK" | grep -q "assets/fonts/Prompt-Bold.ttf"
+unzip -l "$FINAL_APK" | grep -q "assets/fonts/Prompt-Medium.ttf"
 
 echo "==> Verifying APK signature..."
 "$BUILD_TOOLS/apksigner" verify --verbose "$FINAL_APK"

@@ -21,6 +21,16 @@ public final class Prefs {
     public static final String KEY_BUILTIN_USB_PLAYER = "builtin_usb_player";
     public static final String KEY_USB_SHUFFLE = "usb_shuffle";
     public static final String KEY_USB_LAST_PATH = "usb_last_path";
+    public static final String KEY_USB_LAST_POS_MS = "usb_last_pos_ms";
+    public static final String KEY_USB_AUTO_RESUME = "usb_auto_resume";
+    public static final String KEY_SHOW_GPS_SPEED = "show_gps_speed";
+    public static final String KEY_SHOW_WEATHER = "show_weather";
+    public static final String KEY_NIGHT_CLOCK_SLEEP = "night_clock_sleep";
+    public static final String KEY_GPS_PERM_ASKED = "gps_perm_asked";
+    public static final String KEY_WEATHER_TEMP_C = "weather_temp_c";
+    public static final String KEY_WEATHER_DESC = "weather_desc";
+    public static final String KEY_WEATHER_TIME = "weather_time";
+    public static final String KEY_FM_PRESET_PREFIX = "fm_preset_";
     public static final String KEY_PKG_MAP = "pkg_map";
     public static final String KEY_PKG_BROWSER = "pkg_browser";
     public static final String KEY_YOUTUBE_URL = "youtube_url";
@@ -28,6 +38,11 @@ public final class Prefs {
     public static final String KEY_PKG_AUX = "pkg_aux";
     public static final String KEY_PKG_USB_MUSIC = "pkg_usb_music";
     public static final String KEY_PKG_RADIO = "pkg_radio";
+    public static final String KEY_PKG_EQ = "pkg_eq";
+
+    public static final int[] DEFAULT_FM_PRESETS_KHZ = {
+            88500, 93000, 95000, 95500, 100500, 107000
+    };
 
     // Layout modes
     public static final int GRID_MODE_HERO_4 = 0; // Default: kids photo + media bar + 4 bottom buttons
@@ -113,6 +128,14 @@ public final class Prefs {
             "com.ts.radio",
             "com.xyauto.radio",
             "com.microntek.radio"
+    };
+
+    public static final String[] EQ_CANDIDATES = {
+            "com.syu.eq",
+            "com.fyt.eq",
+            "com.tw.eq",
+            "com.ts.eq",
+            "com.xyauto.eq"
     };
 
     private Prefs() {
@@ -209,6 +232,86 @@ public final class Prefs {
 
     public static void setUsbLastPath(Context ctx, String path) {
         sp(ctx).edit().putString(KEY_USB_LAST_PATH, path != null ? path : "").apply();
+    }
+
+    public static int getUsbLastPosMs(Context ctx) {
+        return Math.max(0, sp(ctx).getInt(KEY_USB_LAST_POS_MS, 0));
+    }
+
+    public static void setUsbLastPosMs(Context ctx, int posMs) {
+        sp(ctx).edit().putInt(KEY_USB_LAST_POS_MS, Math.max(0, posMs)).apply();
+    }
+
+    public static boolean isUsbAutoResume(Context ctx) {
+        return sp(ctx).getBoolean(KEY_USB_AUTO_RESUME, true);
+    }
+
+    public static void setUsbAutoResume(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_USB_AUTO_RESUME, enabled).apply();
+    }
+
+    public static boolean isShowGpsSpeed(Context ctx) {
+        return sp(ctx).getBoolean(KEY_SHOW_GPS_SPEED, true);
+    }
+
+    public static void setShowGpsSpeed(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_SHOW_GPS_SPEED, enabled).apply();
+    }
+
+    public static boolean isShowWeather(Context ctx) {
+        return sp(ctx).getBoolean(KEY_SHOW_WEATHER, true);
+    }
+
+    public static void setShowWeather(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_SHOW_WEATHER, enabled).apply();
+    }
+
+    public static boolean isNightClockSleep(Context ctx) {
+        return sp(ctx).getBoolean(KEY_NIGHT_CLOCK_SLEEP, true);
+    }
+
+    public static void setNightClockSleep(Context ctx, boolean enabled) {
+        sp(ctx).edit().putBoolean(KEY_NIGHT_CLOCK_SLEEP, enabled).apply();
+    }
+
+    public static boolean isGpsPermAsked(Context ctx) {
+        return sp(ctx).getBoolean(KEY_GPS_PERM_ASKED, false);
+    }
+
+    public static void setGpsPermAsked(Context ctx, boolean asked) {
+        sp(ctx).edit().putBoolean(KEY_GPS_PERM_ASKED, asked).apply();
+    }
+
+    public static int getWeatherTempC(Context ctx) {
+        return sp(ctx).getInt(KEY_WEATHER_TEMP_C, Integer.MIN_VALUE);
+    }
+
+    public static String getWeatherDesc(Context ctx) {
+        String s = sp(ctx).getString(KEY_WEATHER_DESC, "");
+        return s != null ? s : "";
+    }
+
+    public static long getWeatherTime(Context ctx) {
+        return sp(ctx).getLong(KEY_WEATHER_TIME, 0L);
+    }
+
+    public static void setWeatherCache(Context ctx, int tempC, String desc, long timeMs) {
+        sp(ctx).edit()
+                .putInt(KEY_WEATHER_TEMP_C, tempC)
+                .putString(KEY_WEATHER_DESC, desc != null ? desc : "")
+                .putLong(KEY_WEATHER_TIME, timeMs)
+                .apply();
+    }
+
+    public static int getFmPresetKhz(Context ctx, int slot) {
+        int safeSlot = (slot >= 0 && slot < DEFAULT_FM_PRESETS_KHZ.length) ? slot : 0;
+        return sp(ctx).getInt(KEY_FM_PRESET_PREFIX + safeSlot, DEFAULT_FM_PRESETS_KHZ[safeSlot]);
+    }
+
+    public static void setFmPresetKhz(Context ctx, int slot, int khz) {
+        if (slot < 0 || slot >= DEFAULT_FM_PRESETS_KHZ.length) return;
+        if (khz < 76000 || khz > 108500) return;
+        sp(ctx).edit().putInt(KEY_FM_PRESET_PREFIX + slot, khz).apply();
     }
 
     public static File getCustomBgFile(Context ctx) {

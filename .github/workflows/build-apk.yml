@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -40,9 +40,47 @@ jobs:
           chmod +x build_apk.sh
           ./build_apk.sh
 
-      - name: Upload signed APK artifact
+      - name: Generate OTA manifest (ota.json)
+        run: |
+          APK="CarHome-DadCar-v1.6-android6+.apk"
+          VER_NAME="1.6.0"
+          VER_CODE=7
+          SHA=$(sha256sum "$APK" | awk '{print $1}')
+          SIZE=$(stat -c%s "$APK")
+          REPO="${{ github.repository }}"
+          cat > ota.json <<EOF
+          {
+            "versionCode": ${VER_CODE},
+            "versionName": "${VER_NAME}",
+            "apkName": "${APK}",
+            "apkUrl": "https://github.com/${REPO}/releases/latest/download/${APK}",
+            "sha256": "${SHA}",
+            "sizeBytes": ${SIZE},
+            "notes": "- เปลี่ยนฟอนต์เป็น Prompt + ปรับดีไซน์ปุ่มใหม่แบบจอรถยนต์\n- วิทยุ FM ในตัว (โชว์คลื่นสด + 6 ช่องโปรด)\n- หน้าต่างเชื่อม Bluetooth ในตัว (ชื่อจอ/PIN/ค้นหา/ต่อเครื่อง)\n- หน้าพักจอนาฬิกายักษ์ + วันที่ไทยเต็ม\n- เล่นเพลง USB ต่ออัตโนมัติจากท่อนเดิม\n- ความเร็ว GPS (km/h) + อุณหภูมิอากาศ (Wi-Fi)\n- ปุ่มเช็กอัปเดตผ่าน Wi-Fi (GitHub OTA) + หมุนรูปพื้นหลัง EXIF อัตโนมัติ"
+          }
+          EOF
+          cat ota.json
+
+      - name: Publish GitHub Release for OTA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.6.0"
+          APK="CarHome-DadCar-v1.6-android6+.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" ota.json --clobber
+          else
+            gh release create "$TAG" "$APK" ota.json \
+              --latest \
+              --title "CarHome v1.6.0" \
+              --notes-file <(printf "อัปเดตใหญ่ v1.6.0: ฟอนต์ Prompt + ดีไซน์ใหม่ + วิทยุ FM ในตัว + หน้าต่อ Bluetooth ในตัว + นาฬิกายักษ์พักจอ + เล่น USB ต่อเอง + GPS/อากาศ + OTA ผ่าน Wi-Fi\n")
+          fi
+
+      - name: Upload signed APK and OTA manifest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: CarHome-DadCar-APK
-          path: CarHome-DadCar-v1.5-android6+.apk
+          path: |
+            CarHome-DadCar-v1.6-android6+.apk
+            ota.json
           if-no-files-found: error

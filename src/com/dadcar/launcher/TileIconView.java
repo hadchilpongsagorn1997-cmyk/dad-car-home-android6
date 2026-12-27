@@ -50,6 +50,13 @@ public class TileIconView extends View {
         strokePaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
+    public void setIconType(int iconType) {
+        if (this.iconType != iconType) {
+            this.iconType = iconType;
+            invalidate();
+        }
+    }
+
     public void setIconColor(int color) {
         if (this.iconColor != color) {
             this.iconColor = color;

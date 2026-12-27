@@ -84,6 +84,15 @@ public final class UsbMusicPlayer {
                 }
             };
 
+    private final Runnable savePosRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (released || !playing) return;
+            saveCurrentPosition();
+            ui.postDelayed(this, 5000L);
+        }
+    };
+
     public UsbMusicPlayer(Context ctx, Listener listener) {
         this.appCtx = ctx.getApplicationContext();
         this.audioManager = (AudioManager) this.appCtx.getSystemService(Context.AUDIO_SERVICE);
@@ -329,11 +338,16 @@ public final class UsbMusicPlayer {
     }
 
     public boolean playIndex(int index) {
+        return playIndexAtPosition(index, 0);
+    }
+
+    public boolean playIndexAtPosition(int index, int seekMs) {
         if (released || tracks.isEmpty()) return false;
         if (index < 0 || index >= tracks.size()) index = 0;
         Track t = tracks.get(index);
         currentIndex = index;
         Prefs.setUsbLastPath(appCtx, t.path);
+        Prefs.setUsbLastPosMs(appCtx, Math.max(0, seekMs));
 
         try {
             if (audioManager != null) {
@@ -345,6 +359,7 @@ public final class UsbMusicPlayer {
                 player.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                     @Override
                     public void onCompletion(MediaPlayer mp) {
+                        Prefs.setUsbLastPosMs(appCtx, 0);
                         next();
                     }
                 });
@@ -352,6 +367,7 @@ public final class UsbMusicPlayer {
                     @Override
                     public boolean onError(MediaPlayer mp, int what, int extra) {
                         playing = false;
+                        ui.removeCallbacks(savePosRunnable);
                         notifyPlayback();
                         return true;
                     }
@@ -363,14 +379,51 @@ public final class UsbMusicPlayer {
             player.setAudioStreamType(AudioManager.STREAM_MUSIC);
             player.setDataSource(t.path);
             player.prepare();
+            int dur = player.getDuration();
+            if (seekMs > 2000 && dur > 4000 && seekMs < dur - 2000) {
+                player.seekTo(seekMs);
+            }
             player.start();
             playing = true;
+            ui.removeCallbacks(savePosRunnable);
+            ui.postDelayed(savePosRunnable, 5000L);
             notifyPlayback();
             return true;
         } catch (Throwable ignored) {
             playing = false;
+            ui.removeCallbacks(savePosRunnable);
             notifyPlayback();
             return false;
+        }
+    }
+
+    public boolean autoResumeSavedTrack() {
+        String lastPath = Prefs.getUsbLastPath(appCtx);
+        if (lastPath.isEmpty() || allTracks.isEmpty()) return false;
+        int matchIdx = -1;
+        for (int i = 0; i < tracks.size(); i++) {
+            if (lastPath.equals(tracks.get(i).path)) {
+                matchIdx = i;
+                break;
+            }
+        }
+        if (matchIdx < 0 && !selectedFolder.isEmpty()) {
+            selectedFolder = "";
+            applyFolderFilter(lastPath);
+            matchIdx = currentIndex;
+        }
+        if (matchIdx < 0) return false;
+        return playIndexAtPosition(matchIdx, Prefs.getUsbLastPosMs(appCtx));
+    }
+
+    public void saveCurrentPosition() {
+        if (player == null || currentIndex < 0 || currentIndex >= tracks.size()) return;
+        try {
+            int pos = player.getCurrentPosition();
+            if (pos >= 0) {
+                Prefs.setUsbLastPosMs(appCtx, pos);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -386,8 +439,10 @@ public final class UsbMusicPlayer {
         if (player != null) {
             try {
                 if (player.isPlaying()) {
+                    saveCurrentPosition();
                     player.pause();
                     playing = false;
+                    ui.removeCallbacks(savePosRunnable);
                     notifyPlayback();
                     return;
                 } else {
@@ -397,6 +452,8 @@ public final class UsbMusicPlayer {
                     }
                     player.start();
                     playing = true;
+                    ui.removeCallbacks(savePosRunnable);
+                    ui.postDelayed(savePosRunnable, 5000L);
                     notifyPlayback();
                     return;
                 }
@@ -407,6 +464,8 @@ public final class UsbMusicPlayer {
     }
 
     public void pause() {
+        saveCurrentPosition();
+        ui.removeCallbacks(savePosRunnable);
         if (player != null) {
             try {
                 if (player.isPlaying()) {
@@ -423,6 +482,7 @@ public final class UsbMusicPlayer {
 
     public void next() {
         if (tracks.isEmpty()) return;
+        saveCurrentPosition();
         int nextIdx;
         if (shuffle && tracks.size() > 1) {
             nextIdx = random.nextInt(tracks.size());
@@ -432,16 +492,18 @@ public final class UsbMusicPlayer {
         } else {
             nextIdx = (currentIndex + 1) % tracks.size();
         }
-        playIndex(nextIdx);
+        playIndexAtPosition(nextIdx, 0);
     }
 
     public void prev() {
         if (tracks.isEmpty()) return;
+        saveCurrentPosition();
         int prevIdx = (currentIndex <= 0) ? (tracks.size() - 1) : (currentIndex - 1);
-        playIndex(prevIdx);
+        playIndexAtPosition(prevIdx, 0);
     }
 
     public void release() {
+        saveCurrentPosition();
         released = true;
         playing = false;
         ui.removeCallbacksAndMessages(null);

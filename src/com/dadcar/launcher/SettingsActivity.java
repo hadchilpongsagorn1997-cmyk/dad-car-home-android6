@@ -1,22 +1,24 @@
 package com.dadcar.launcher;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.StatFs;
+import android.provider.MediaStore;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
@@ -35,19 +37,16 @@ import java.io.InputStream;
 import java.util.List;
 
 /**
- * Simple, high-contrast Thai Settings page (v1.2) for layout/wallpaper selection,
- * Bluetooth music auto-return toggle, app bindings, and inspecting RAM/ROM.
+ * Thai Settings page (v1.6.0) styled with bundled Prompt font & frosted-obsidian cards.
+ * - GitHub Releases OTA updater ("เช็กอัปเดตผ่าน Wi-Fi").
+ * - Toggles for USB auto-resume, Giant Night Clock, GPS speed, Weather, Auto Night.
+ * - API 23-safe EXIF auto-rotation + CENTER_CROP 800x480 wallpaper importer.
+ * - EQ shortcut & binding row.
  */
 public class SettingsActivity extends Activity {
 
     private static final int REQ_PICK_BG = 101;
-
-    private static final int COLOR_BG = 0xFF0A0D12;
-    private static final int COLOR_ROW = 0xFF181D26;
-    private static final int COLOR_ROW_PRESSED = 0xFF283548;
-    private static final int COLOR_BORDER = 0xFF334155;
-    private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_SUB = 0xFFB6C2D4;
+    private static final int REQ_LOC_PERM = 102;
 
     private int screenW = 800;
     private int screenH = 480;
@@ -66,7 +65,7 @@ public class SettingsActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(COLOR_BG);
+        root.setBackgroundColor(UiStyle.COLOR_OVERLAY_BG);
         int pad = px(14);
         root.setPadding(pad, pad, pad, pad);
 
@@ -76,23 +75,23 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.5)");
-        title.setTextColor(COLOR_TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(26));
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6)");
+        title.setTextColor(UiStyle.COLOR_TEXT_MAIN);
+        FontCache.applyBold(title);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(24));
         header.addView(title, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView backBtn = new TextView(this);
         backBtn.setText("กลับหน้าหลัก");
         backBtn.setTextColor(Color.WHITE);
-        backBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(20));
+        FontCache.applyBold(backBtn);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(18));
         backBtn.setGravity(Gravity.CENTER);
         backBtn.setPadding(px(22), 0, px(22), 0);
         backBtn.setClickable(true);
         backBtn.setFocusable(true);
-        backBtn.setBackgroundDrawable(makeBtnBg(0xFF1D4ED8, 0xFF2563EB, 0xFF93C5FD, px(12), 2));
+        backBtn.setBackgroundDrawable(UiStyle.makeActionBtn(0xFF0284C7, 0xFF0369A1, 0xFF7DD3FC, px(14)));
         backBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -100,7 +99,7 @@ public class SettingsActivity extends Activity {
             }
         });
         header.addView(backBtn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(48)));
+                ViewGroup.LayoutParams.WRAP_CONTENT, px(46)));
 
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
@@ -113,11 +112,24 @@ public class SettingsActivity extends Activity {
 
         LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        scrollLp.topMargin = px(10);
+        scrollLp.topMargin = px(8);
         root.addView(scroll, scrollLp);
 
         setContentView(root);
         rebuildRows();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LOC_PERM) {
+            boolean granted = (grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            if (!granted) {
+                AppLoader.toast(this, "ไม่ได้อนุญาต GPS จึงยังไม่แสดงความเร็วรถ");
+            }
+            rebuildRows();
+        }
     }
 
     private int px(int base800) {
@@ -126,6 +138,18 @@ public class SettingsActivity extends Activity {
 
     private void rebuildRows() {
         listContainer.removeAllViews();
+
+        addSectionHeader("อัปเดตแอป (OTA)");
+        String curVer = OtaUpdater.getLocalVersionName(this);
+        addRow("เช็กอัปเดตผ่าน Wi-Fi (GitHub OTA)",
+                "เวอร์ชั่นปัจจุบัน: v" + curVer + " — แตะเพื่อดาวน์โหลดและติดตั้งตัวใหม่ผ่านเน็ตได้เลย",
+                0xFF38BDF8,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        OtaUpdater.checkForUpdate(SettingsActivity.this);
+                    }
+                });
 
         int mode = Prefs.getGridMode(this);
         String modeLabel;
@@ -137,7 +161,7 @@ public class SettingsActivity extends Activity {
             modeLabel = "โชว์รูปหลานเต็มหน้า + แถบเพลง + 4 ปุ่มล่าง (แนะนำ)";
         }
 
-        addSectionHeader("รูปแบบและพื้นหลังหน้าจอ");
+        addSectionHeader("รูปแบบและฟีเจอร์หน้าจอ");
         addRow("รูปแบบปุ่มหน้าหลัก", modeLabel, 0xFF38BDF8,
                 new View.OnClickListener() {
                     @Override
@@ -151,7 +175,7 @@ public class SettingsActivity extends Activity {
         if (bgMode == Prefs.BG_MODE_BLACK) {
             bgLabel = "พื้นหลังสีดำล้วน (#000000)";
         } else if (bgMode == Prefs.BG_MODE_CUSTOM) {
-            bgLabel = "รูปที่เลือกเองจากเครื่อง / แฟลชไดรฟ์";
+            bgLabel = "รูปที่เลือกเองจากเครื่อง / แฟลชไดรฟ์ (หมุนภาพ + ครอบเต็มจออัตโนมัติ)";
         } else {
             bgLabel = "รูปหลาน (ค่าเริ่มต้น)";
         }
@@ -172,7 +196,7 @@ public class SettingsActivity extends Activity {
         } else {
             dimLabel = "สว่างใส (ปกติ)";
         }
-        addRow("ความเข้ม/มืดของพื้นหลัง (ขับกลางคืน)", dimLabel, 0xFFFBBF24,
+        addRow("ความเข้ม/มืดของพื้นหลัง", dimLabel, 0xFFFBBF24,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -195,10 +219,80 @@ public class SettingsActivity extends Activity {
                     }
                 });
 
+        boolean nightClock = Prefs.isNightClockSleep(this);
+        addRow("หน้าพักจอแบบนาฬิกายักษ์ + วันที่",
+                nightClock ? "เปิดอยู่: กดพักจอแล้วขึ้นนาฬิกาตัวใหญ่ + วันที่ (มีปุ่มสลับจอดำสนิท)"
+                        : "ปิดอยู่: กดพักจอแล้วดับเป็นจอดำสนิททันที",
+                0xFF7DD3FC,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setNightClockSleep(SettingsActivity.this, !Prefs.isNightClockSleep(SettingsActivity.this));
+                        rebuildRows();
+                    }
+                });
+
+        boolean usbAuto = Prefs.isUsbAutoResume(this);
+        addRow("เล่นเพลง USB ต่ออัตโนมัติตอนเปิดรถ",
+                usbAuto ? "เปิดอยู่: จำเพลงและนาทีที่ฟังค้างไว้ สตาร์ทรถแล้วเล่นต่อเอง"
+                        : "ปิดอยู่: เปิดมาเงียบๆ กดเลือกเพลงเอง",
+                0xFFFBBF24,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setUsbAutoResume(SettingsActivity.this, !Prefs.isUsbAutoResume(SettingsActivity.this));
+                        rebuildRows();
+                    }
+                });
+
+        boolean showGps = Prefs.isShowGpsSpeed(this);
+        addRow("แสดงความเร็วรถ (GPS km/h)",
+                showGps ? "เปิดอยู่: โชว์เลขความเร็วบนแถบบนเมื่อจับสัญญาณ GPS ได้"
+                        : "ปิดอยู่: ซ่อนตัวเลขความเร็ว",
+                0xFF34D399,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        boolean next = !Prefs.isShowGpsSpeed(SettingsActivity.this);
+                        Prefs.setShowGpsSpeed(SettingsActivity.this, next);
+                        if (next && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                                != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(new String[]{
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                            }, REQ_LOC_PERM);
+                        }
+                        rebuildRows();
+                    }
+                });
+
+        boolean showWeather = Prefs.isShowWeather(this);
+        addRow("แสดงอุณหภูมิอากาศ (ตอนต่อ Wi-Fi)",
+                showWeather ? "เปิดอยู่: อัปเดตอุณหภูมิทุก 30 นาทีเมื่อต่อเน็ต"
+                        : "ปิดอยู่: ซ่อนอุณหภูมิอากาศ",
+                0xFF67E8F9,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        Prefs.setShowWeather(SettingsActivity.this, !Prefs.isShowWeather(SettingsActivity.this));
+                        rebuildRows();
+                    }
+                });
+
+        addRow("ปรับแต่งเสียง / EQ ของจอรถ",
+                "เปิดหน้าปรับเบส/เสียงแหลมของแอมป์เดิม (หรือกดค้างปุ่มดังขึ้น/เบาลง)",
+                0xFF22D3EE,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        AppLoader.launchEq(SettingsActivity.this);
+                    }
+                });
+
         boolean autoRet = Prefs.isAutoReturnBt(this);
         addRow("เด้งกลับหน้ารูปหลานหลังกด 'เพลง BT' (โหมดสำรอง)",
-                autoRet ? "บนจอ FYT จะสลับเสียงทันทีไม่เด้งหน้าฟ้า (เปิดสำรองไว้เผื่อเชื่อม MCU ไม่ติด)"
-                        : "ปิดอยู่: กดแล้วค้างอยู่ที่หน้าเพลงบลูทูธหากเชื่อม MCU ไม่ติด",
+                autoRet ? "เปิดสำรองไว้เผื่อเชื่อม MCU ไม่ติด"
+                        : "ปิดอยู่: กดแล้วค้างอยู่ที่หน้าเพลงบลูทูธเดิม",
                 0xFF60A5FA,
                 new View.OnClickListener() {
                     @Override
@@ -230,9 +324,10 @@ public class SettingsActivity extends Activity {
                         showYoutubeUrlDialog();
                     }
                 });
-        addBindRow("ปุ่มวิทยุ FM", Prefs.KEY_PKG_RADIO, Prefs.RADIO_CANDIDATES, 0xFF06B6D4, false);
+        addBindRow("ปุ่มวิทยุ FM (สำรอง)", Prefs.KEY_PKG_RADIO, Prefs.RADIO_CANDIDATES, 0xFF06B6D4, false);
         addBindRow("ปุ่มเพลง BT (แอปบลูทูธเดิม)", Prefs.KEY_PKG_BT, Prefs.BT_CANDIDATES, 0xFF3B82F6, true);
-        addBindRow("ปุ่มเพลง USB", Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES, 0xFFF59E0B, false);
+        addBindRow("ปุ่มเพลง USB (สำรอง)", Prefs.KEY_PKG_USB_MUSIC, Prefs.MUSIC_CANDIDATES, 0xFFF59E0B, false);
+        addBindRow("แอปปรับเสียง EQ", Prefs.KEY_PKG_EQ, Prefs.EQ_CANDIDATES, 0xFF22D3EE, false);
         addBindRow("ปุ่มแผนที่ (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_MAP, Prefs.MAP_CANDIDATES, 0xFF22C55E, false);
         addBindRow("ปุ่ม AUX (โหมด 6 ปุ่ม)", Prefs.KEY_PKG_AUX, Prefs.AUX_ONLY_CANDIDATES, 0xFFA855F7, false);
 
@@ -320,6 +415,7 @@ public class SettingsActivity extends Activity {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("image/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(intent, REQ_PICK_BG);
             return;
         } catch (Throwable ignored) {
@@ -327,7 +423,15 @@ public class SettingsActivity extends Activity {
         try {
             Intent fallback = new Intent(Intent.ACTION_GET_CONTENT);
             fallback.setType("image/*");
+            fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(fallback, REQ_PICK_BG);
+            return;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent pick = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+            pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(pick, REQ_PICK_BG);
         } catch (Throwable ignored) {
             AppLoader.toast(this, "ไม่พบตัวเลือกรูปภาพในเครื่อง");
         }
@@ -347,7 +451,7 @@ public class SettingsActivity extends Activity {
                         public void run() {
                             if (ok) {
                                 Prefs.setBgMode(SettingsActivity.this, Prefs.BG_MODE_CUSTOM);
-                                AppLoader.toast(SettingsActivity.this, "เปลี่ยนรูปพื้นหลังแล้ว");
+                                AppLoader.toast(SettingsActivity.this, "เปลี่ยนรูปพื้นหลังแล้ว (หมุนและครอบพอดีจอ)");
                                 rebuildRows();
                             } else {
                                 AppLoader.toast(SettingsActivity.this, "อ่านไฟล์รูปไม่สำเร็จ กรุณาลองรูปอื่น");
@@ -360,55 +464,81 @@ public class SettingsActivity extends Activity {
     }
 
     private boolean importWallpaperFromUri(Uri uri) {
-        InputStream isBounds = null;
-        InputStream isDecode = null;
+        InputStream isCopy = null;
         FileOutputStream fos = null;
+        File tmpExif = new File(getCacheDir(), "tmp_exif.jpg");
         Bitmap decoded = null;
-        Bitmap scaled = null;
+        Bitmap rotated = null;
+        Bitmap cropped = null;
         try {
-            isBounds = getContentResolver().openInputStream(uri);
-            if (isBounds == null) return false;
+            // Copy to temp file so API 23 ExifInterface(String path) can read orientation safely
+            isCopy = getContentResolver().openInputStream(uri);
+            if (isCopy == null) return false;
+            fos = new FileOutputStream(tmpExif);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = isCopy.read(buf)) != -1) {
+                fos.write(buf, 0, n);
+            }
+            fos.flush();
+            fos.close();
+            fos = null;
+            isCopy.close();
+            isCopy = null;
+
+            int orientation = ExifInterface.ORIENTATION_NORMAL;
+            try {
+                ExifInterface exif = new ExifInterface(tmpExif.getAbsolutePath());
+                orientation = exif.getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+            } catch (Throwable ignored) {
+            }
+
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeStream(isBounds, null, bounds);
-            isBounds.close();
-            isBounds = null;
-
+            BitmapFactory.decodeFile(tmpExif.getAbsolutePath(), bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false;
 
+            int targetW = 800;
+            int targetH = 480;
             int inSampleSize = 1;
-            int maxW = 800;
-            int maxH = 480;
-            while ((bounds.outHeight / (inSampleSize * 2)) >= maxH
-                    && (bounds.outWidth / (inSampleSize * 2)) >= maxW) {
+            while ((bounds.outHeight / (inSampleSize * 2)) >= targetH
+                    && (bounds.outWidth / (inSampleSize * 2)) >= targetW) {
                 inSampleSize *= 2;
             }
 
-            isDecode = getContentResolver().openInputStream(uri);
-            if (isDecode == null) return false;
             BitmapFactory.Options opts = new BitmapFactory.Options();
             opts.inSampleSize = inSampleSize;
             opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-            decoded = BitmapFactory.decodeStream(isDecode, null, opts);
-            isDecode.close();
-            isDecode = null;
+            decoded = BitmapFactory.decodeFile(tmpExif.getAbsolutePath(), opts);
             if (decoded == null) return false;
 
-            int w = decoded.getWidth();
-            int h = decoded.getHeight();
-            Bitmap outBmp = decoded;
-            if (w > maxW || h > maxH) {
-                float scale = Math.max(maxW / (float) w, maxH / (float) h);
-                int nw = Math.max(1, Math.round(w * scale));
-                int nh = Math.max(1, Math.round(h * scale));
-                scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);
-                outBmp = scaled;
+            Matrix matrix = exifMatrix(orientation);
+            Bitmap work = decoded;
+            if (!matrix.isIdentity()) {
+                rotated = Bitmap.createBitmap(decoded, 0, 0,
+                        decoded.getWidth(), decoded.getHeight(), matrix, true);
+                work = rotated;
+            }
+
+            // Exact CENTER_CROP to 800x480 with bilinear filtering
+            int w = work.getWidth();
+            int h = work.getHeight();
+            float scale = Math.max(targetW / (float) w, targetH / (float) h);
+            int scaledW = Math.max(targetW, Math.round(w * scale));
+            int scaledH = Math.max(targetH, Math.round(h * scale));
+            Bitmap scaled = Bitmap.createScaledBitmap(work, scaledW, scaledH, true);
+            int cropX = Math.max(0, (scaled.getWidth() - targetW) / 2);
+            int cropY = Math.max(0, (scaled.getHeight() - targetH) / 2);
+            cropped = Bitmap.createBitmap(scaled, cropX, cropY, targetW, targetH);
+            if (scaled != work && scaled != cropped && !scaled.isRecycled()) {
+                scaled.recycle();
             }
 
             File outFile = Prefs.getCustomBgFile(this);
             File tmpFile = new File(outFile.getParentFile(), "custom_bg.tmp");
             fos = new FileOutputStream(tmpFile);
-            boolean compressed = outBmp.compress(Bitmap.CompressFormat.JPEG, 88, fos);
+            boolean compressed = cropped.compress(Bitmap.CompressFormat.JPEG, 90, fos);
             fos.flush();
             fos.close();
             fos = null;
@@ -421,23 +551,57 @@ public class SettingsActivity extends Activity {
         } catch (Throwable ignored) {
             return false;
         } finally {
-            try { if (isBounds != null) isBounds.close(); } catch (Throwable ignored) {}
-            try { if (isDecode != null) isDecode.close(); } catch (Throwable ignored) {}
+            try { if (isCopy != null) isCopy.close(); } catch (Throwable ignored) {}
             try { if (fos != null) fos.close(); } catch (Throwable ignored) {}
-            if (scaled != null && scaled != decoded && !scaled.isRecycled()) scaled.recycle();
+            try { if (tmpExif.exists()) tmpExif.delete(); } catch (Throwable ignored) {}
+            if (cropped != null && cropped != rotated && cropped != decoded && !cropped.isRecycled()) cropped.recycle();
+            if (rotated != null && rotated != decoded && !rotated.isRecycled()) rotated.recycle();
             if (decoded != null && !decoded.isRecycled()) decoded.recycle();
         }
+    }
+
+    private static Matrix exifMatrix(int orientation) {
+        Matrix m = new Matrix();
+        switch (orientation) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                m.setScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                m.setRotate(180f);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                m.setRotate(180f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+                m.setRotate(90f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                m.setRotate(90f);
+                break;
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                m.setRotate(-90f);
+                m.postScale(-1f, 1f);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                m.setRotate(-90f);
+                break;
+            default:
+                break;
+        }
+        return m;
     }
 
     private void addSectionHeader(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextColor(0xFF93C5FD);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(16));
+        tv.setTextColor(0xFF7DD3FC);
+        FontCache.applyBold(tv);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = px(12);
+        lp.topMargin = px(14);
         lp.bottomMargin = px(6);
         listContainer.addView(tv, lp);
     }
@@ -473,28 +637,29 @@ public class SettingsActivity extends Activity {
         row.setOrientation(LinearLayout.VERTICAL);
         row.setClickable(true);
         row.setFocusable(true);
-        row.setBackgroundDrawable(makeBtnBg(COLOR_ROW, COLOR_ROW_PRESSED, COLOR_BORDER, px(12), 2));
+        row.setBackgroundDrawable(UiStyle.makeOverlayCard(false, accentColor, px(14)));
         row.setPadding(px(16), px(12), px(16), px(12));
         row.setOnClickListener(onClick);
 
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(accentColor);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(20));
+        FontCache.applyBold(t);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(18));
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(t);
 
         TextView s = new TextView(this);
         s.setText(subtitle);
-        s.setTextColor(COLOR_SUB);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(15));
+        s.setTextColor(UiStyle.COLOR_TEXT_SUB);
+        FontCache.applyMedium(s);
+        s.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(14));
         s.setSingleLine(true);
         s.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sLp.topMargin = px(3);
+        sLp.topMargin = px(2);
         row.addView(s, sLp);
 
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
@@ -540,7 +705,8 @@ public class SettingsActivity extends Activity {
         final EditText input = new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setText(Prefs.getYoutubeUrl(this));
-        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(18));
+        FontCache.applyMedium(input);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(17));
         input.setPadding(px(16), px(12), px(16), px(12));
 
         new AlertDialog.Builder(this)
@@ -570,6 +736,8 @@ public class SettingsActivity extends Activity {
         } catch (Throwable ignored) {
         }
 
+        sb.append("เวอร์ชั่นแอป: v").append(OtaUpdater.getLocalVersionName(this))
+                .append(" (code ").append(OtaUpdater.getLocalVersionCode(this)).append(")\n");
         sb.append("Android: ").append(Build.VERSION.RELEASE)
                 .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("รุ่นเครื่อง: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
@@ -613,23 +781,5 @@ public class SettingsActivity extends Activity {
                 .setMessage(sb.toString().trim())
                 .setPositiveButton("ปิด", null)
                 .show();
-    }
-
-    private static StateListDrawable makeBtnBg(int normalColor, int pressedColor,
-                                               int strokeColor, int radiusPx, int strokePx) {
-        GradientDrawable normal = new GradientDrawable();
-        normal.setColor(normalColor);
-        normal.setCornerRadius(radiusPx);
-        normal.setStroke(strokePx, strokeColor);
-
-        GradientDrawable pressed = new GradientDrawable();
-        pressed.setColor(pressedColor);
-        pressed.setCornerRadius(radiusPx);
-        pressed.setStroke(strokePx, strokeColor);
-
-        StateListDrawable sld = new StateListDrawable();
-        sld.addState(new int[]{android.R.attr.state_pressed}, pressed);
-        sld.addState(new int[]{}, normal);
-        return sld;
     }
 }

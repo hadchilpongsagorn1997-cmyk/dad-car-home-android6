@@ -292,6 +292,11 @@ public final class AppLoader {
         return false;
     }
 
+    public static boolean launchEq(Context ctx) {
+        return launchBoundOrCandidate(ctx, Prefs.KEY_PKG_EQ, Prefs.EQ_CANDIDATES,
+                "ไม่พบแอปปรับเสียง EQ ในเครื่อง ลองผูกในหน้าตั้งค่า");
+    }
+
     /**
      * Sends Previous / Play-Pause / Next commands across both standard Android media players
      * (USB music, NewPipe, etc.) and FYT/SYU Bluetooth Music.
