@@ -324,9 +324,33 @@ public final class FytBridge implements ServiceConnection {
         bindInternal();
     }
 
+    private final Runnable btDisconnectFallback = new Runnable() {
+        @Override
+        public void run() {
+            IBinder m = modBt;
+            if (!closed && m != null && isBtConnected()) {
+                // 2017 FYT Sofia 3GR fallback: 0-arg C_LINK_CUT toggle
+                sendCmd(m, BT_C_LINK_CUT, null, null);
+            }
+        }
+    };
+
+    private final Runnable btReconnectFallback = new Runnable() {
+        @Override
+        public void run() {
+            IBinder m = modBt;
+            if (!closed && m != null && !isBtConnected() && !isBtLinking()) {
+                // 2017 FYT Sofia 3GR fallback: 0-arg C_LINK_CUT toggle
+                sendCmd(m, BT_C_LINK_CUT, null, null);
+            }
+        }
+    };
+
     public void stop() {
         closed = true;
         cancelStepTune();
+        ui.removeCallbacks(btDisconnectFallback);
+        ui.removeCallbacks(btReconnectFallback);
         ui.removeCallbacksAndMessages(null);
         unbindInternal();
     }
@@ -492,9 +516,14 @@ public final class FytBridge implements ServiceConnection {
     }
 
     public boolean isBtConnected() {
-        return btA2dpState == 2
-                || (btPhoneState >= 2 && btPhoneState <= 5)
-                || (btTitle != null && !btTitle.isEmpty() && btA2dpState != 0);
+        if (btPhoneState >= 0) {
+            return btPhoneState >= 2 && btPhoneState <= 5;
+        }
+        return btA2dpState == 2;
+    }
+
+    public boolean isBtLinking() {
+        return btPhoneState == 1;
     }
 
     public List<BtDevice> getBtDevicesSnapshot() {
@@ -546,12 +575,26 @@ public final class FytBridge implements ServiceConnection {
 
     public boolean btReconnect() {
         IBinder m = modBt;
-        return m != null && sendCmd(m, BT_C_LINK_CUT, new int[]{0}, null);
+        if (m == null) return false;
+        ui.removeCallbacks(btDisconnectFallback);
+        ui.removeCallbacks(btReconnectFallback);
+        boolean ok = sendCmd(m, BT_C_LINK_CUT, new int[]{0}, null);
+        if (ok) {
+            ui.postDelayed(btReconnectFallback, 700L);
+        }
+        return ok;
     }
 
     public boolean btDisconnect() {
         IBinder m = modBt;
-        return m != null && sendCmd(m, BT_C_LINK_CUT, new int[]{1}, null);
+        if (m == null) return false;
+        ui.removeCallbacks(btReconnectFallback);
+        ui.removeCallbacks(btDisconnectFallback);
+        boolean ok = sendCmd(m, BT_C_LINK_CUT, new int[]{1}, null);
+        if (ok) {
+            ui.postDelayed(btDisconnectFallback, 700L);
+        }
+        return ok;
     }
 
     // -------------------------------------------------------------------------
@@ -895,6 +938,10 @@ public final class FytBridge implements ServiceConnection {
                     if (v == 0) {
                         btPhoneName = "";
                         btPhoneMac = "";
+                        btTitle = "";
+                        btArtist = "";
+                        btPlayState = 0;
+                        btA2dpState = 0;
                     }
                 }
                 break;

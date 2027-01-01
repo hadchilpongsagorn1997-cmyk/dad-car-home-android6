@@ -42,9 +42,9 @@ jobs:
 
       - name: Generate OTA manifest (ota.json)
         run: |
-          APK="CarHome-DadCar-v1.6.1-android6+.apk"
-          VER_NAME="1.6.1"
-          VER_CODE=8
+          APK="CarHome-DadCar-v1.6.2-android6+.apk"
+          VER_NAME="1.6.2"
+          VER_CODE=9
           SHA=$(sha256sum "$APK" | awk '{print $1}')
           SIZE=$(stat -c%s "$APK")
           REPO="${{ github.repository }}"
@@ -56,7 +56,7 @@ jobs:
             "apkUrl": "https://github.com/${REPO}/releases/latest/download/${APK}",
             "sha256": "${SHA}",
             "sizeBytes": ${SIZE},
-            "notes": "- รองรับใบรับรอง HTTPS Let's Encrypt (ISRG Root X1) สำหรับ Android 6.0.1 ให้ OTA และพยากรณ์อากาศทำงานได้ 100%\n- บังคับ TLS 1.2 สำหรับ Android 6.0.1"
+            "notes": "- ขยายแถบเล่นเพลงเป็น 2 ชั้น + 4 ปุ่มยักษ์กดง่าย (|< ▶⏸ >| ปิดเสียง) ไม่บังหน้าหลาน\n- แก้ปุ่ม 'เพลง BT' กด 1 ทีสลับกลับมาเล่นเพลง BT ทันที (กดค้าง=หน้าจัดการ BT)\n- แก้สถานะ Bluetooth ให้บอกจริงเมื่อตัดการเชื่อมต่อ + เพิ่มคำสั่งตัดแบบบอร์ดปี 2017\n- แก้ป้าย Wi-Fi มุมขวาบนไม่ให้โดนขอบตัด"
           }
           EOF
           cat ota.json
@@ -65,15 +65,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.6.1"
-          APK="CarHome-DadCar-v1.6.1-android6+.apk"
+          TAG="v1.6.2"
+          APK="CarHome-DadCar-v1.6.2-android6+.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" ota.json --clobber
           else
             gh release create "$TAG" "$APK" ota.json \
               --latest \
-              --title "CarHome v1.6.1" \
-              --notes-file <(printf "อัปเดต v1.6.1: ฝังใบรับรอง HTTPS Let's Encrypt (ISRG Root X1/X2) + บังคับ TLS 1.2 เพื่อให้ระบบ OTA และพยากรณ์อากาศทำงานได้ 100% บน Android 6.0.1\n")
+              --title "CarHome v1.6.2" \
+              --notes-file <(printf "อัปเดต v1.6.2: ขยายปุ่มเล่นเพลง 4 ปุ่มใหญ่ 2 ชั้น, แก้ปุ่มเพลง BT แตะ 1 ที, แก้สถานะ Bluetooth ให้ตรงจริง, แก้ป้าย Wi-Fi\n")
           fi
 
       - name: Upload signed APK and OTA manifest artifacts
@@ -81,6 +81,6 @@ jobs:
         with:
           name: CarHome-DadCar-APK
           path: |
-            CarHome-DadCar-v1.6.1-android6+.apk
+            CarHome-DadCar-v1.6.2-android6+.apk
             ota.json
           if-no-files-found: error
