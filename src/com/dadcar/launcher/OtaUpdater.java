@@ -116,7 +116,7 @@ public final class OtaUpdater {
                 ManifestInfo info = null;
                 String err = null;
                 try {
-                    String jsonText = fetchTextAllowed(OTA_URL);
+                    String jsonText = fetchTextAllowed(activity, OTA_URL);
                     JSONObject obj = new JSONObject(jsonText);
                     int vc = obj.getInt("versionCode");
                     String vn = obj.optString("versionName", "v" + vc);
@@ -205,7 +205,7 @@ public final class OtaUpdater {
                     if (apkFile.exists()) {
                         apkFile.delete();
                     }
-                    String actualSha = downloadFileAllowed(info.apkUrl, apkFile);
+                    String actualSha = downloadFileAllowed(activity, info.apkUrl, apkFile);
                     long actualSize = apkFile.length();
                     if (info.sizeBytes > 0L && actualSize != info.sizeBytes) {
                         apkFile.delete();
@@ -274,18 +274,19 @@ public final class OtaUpdater {
         return false;
     }
 
-    private static HttpsURLConnection openAllowedConnection(String urlStr) throws Exception {
+    private static HttpsURLConnection openAllowedConnection(Context ctx, String urlStr) throws Exception {
         String cur = urlStr;
         for (int hop = 0; hop <= 5; hop++) {
             if (!isAllowedHttpsUrl(cur)) {
                 throw new SecurityException("Redirect ถูกบล็อกเพื่อความปลอดภัย");
             }
             HttpsURLConnection conn = (HttpsURLConnection) new URL(cur).openConnection();
+            TlsHelper.apply(ctx, conn);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(15000);
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6");
+            conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6.1");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
@@ -305,11 +306,11 @@ public final class OtaUpdater {
         throw new IllegalStateException("เปลี่ยนเส้นทางเกินจำนวนครั้งที่กำหนด");
     }
 
-    private static String fetchTextAllowed(String urlStr) throws Exception {
+    private static String fetchTextAllowed(Context ctx, String urlStr) throws Exception {
         HttpsURLConnection conn = null;
         InputStream is = null;
         try {
-            conn = openAllowedConnection(urlStr);
+            conn = openAllowedConnection(ctx, urlStr);
             is = new BufferedInputStream(conn.getInputStream());
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
@@ -329,12 +330,12 @@ public final class OtaUpdater {
         }
     }
 
-    private static String downloadFileAllowed(String urlStr, File outFile) throws Exception {
+    private static String downloadFileAllowed(Context ctx, String urlStr, File outFile) throws Exception {
         HttpsURLConnection conn = null;
         InputStream is = null;
         FileOutputStream fos = null;
         try {
-            conn = openAllowedConnection(urlStr);
+            conn = openAllowedConnection(ctx, urlStr);
             is = new BufferedInputStream(conn.getInputStream());
             fos = new FileOutputStream(outFile);
             MessageDigest md = MessageDigest.getInstance("SHA-256");

@@ -51,10 +51,11 @@ public final class WeatherFetcher {
                             "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current_weather=true",
                             useLat, useLon);
                     conn = (HttpsURLConnection) new URL(urlStr).openConnection();
+                    TlsHelper.apply(appCtx, conn);
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(10000);
                     conn.setRequestMethod("GET");
-                    conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6");
+                    conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6.1");
                     int code = conn.getResponseCode();
                     if (code != 200) return;
 

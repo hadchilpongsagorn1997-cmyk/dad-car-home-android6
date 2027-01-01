@@ -42,9 +42,9 @@ jobs:
 
       - name: Generate OTA manifest (ota.json)
         run: |
-          APK="CarHome-DadCar-v1.6-android6+.apk"
-          VER_NAME="1.6.0"
-          VER_CODE=7
+          APK="CarHome-DadCar-v1.6.1-android6+.apk"
+          VER_NAME="1.6.1"
+          VER_CODE=8
           SHA=$(sha256sum "$APK" | awk '{print $1}')
           SIZE=$(stat -c%s "$APK")
           REPO="${{ github.repository }}"
@@ -56,7 +56,7 @@ jobs:
             "apkUrl": "https://github.com/${REPO}/releases/latest/download/${APK}",
             "sha256": "${SHA}",
             "sizeBytes": ${SIZE},
-            "notes": "- เปลี่ยนฟอนต์เป็น Prompt + ปรับดีไซน์ปุ่มใหม่แบบจอรถยนต์\n- วิทยุ FM ในตัว (โชว์คลื่นสด + 6 ช่องโปรด)\n- หน้าต่างเชื่อม Bluetooth ในตัว (ชื่อจอ/PIN/ค้นหา/ต่อเครื่อง)\n- หน้าพักจอนาฬิกายักษ์ + วันที่ไทยเต็ม\n- เล่นเพลง USB ต่ออัตโนมัติจากท่อนเดิม\n- ความเร็ว GPS (km/h) + อุณหภูมิอากาศ (Wi-Fi)\n- ปุ่มเช็กอัปเดตผ่าน Wi-Fi (GitHub OTA) + หมุนรูปพื้นหลัง EXIF อัตโนมัติ"
+            "notes": "- รองรับใบรับรอง HTTPS Let's Encrypt (ISRG Root X1) สำหรับ Android 6.0.1 ให้ OTA และพยากรณ์อากาศทำงานได้ 100%\n- บังคับ TLS 1.2 สำหรับ Android 6.0.1"
           }
           EOF
           cat ota.json
@@ -65,15 +65,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.6.0"
-          APK="CarHome-DadCar-v1.6-android6+.apk"
+          TAG="v1.6.1"
+          APK="CarHome-DadCar-v1.6.1-android6+.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" ota.json --clobber
           else
             gh release create "$TAG" "$APK" ota.json \
               --latest \
-              --title "CarHome v1.6.0" \
-              --notes-file <(printf "อัปเดตใหญ่ v1.6.0: ฟอนต์ Prompt + ดีไซน์ใหม่ + วิทยุ FM ในตัว + หน้าต่อ Bluetooth ในตัว + นาฬิกายักษ์พักจอ + เล่น USB ต่อเอง + GPS/อากาศ + OTA ผ่าน Wi-Fi\n")
+              --title "CarHome v1.6.1" \
+              --notes-file <(printf "อัปเดต v1.6.1: ฝังใบรับรอง HTTPS Let's Encrypt (ISRG Root X1/X2) + บังคับ TLS 1.2 เพื่อให้ระบบ OTA และพยากรณ์อากาศทำงานได้ 100% บน Android 6.0.1\n")
           fi
 
       - name: Upload signed APK and OTA manifest artifacts
@@ -81,6 +81,6 @@ jobs:
         with:
           name: CarHome-DadCar-APK
           path: |
-            CarHome-DadCar-v1.6-android6+.apk
+            CarHome-DadCar-v1.6.1-android6+.apk
             ota.json
           if-no-files-found: error

@@ -75,7 +75,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6.1)");
         title.setTextColor(UiStyle.COLOR_TEXT_MAIN);
         FontCache.applyBold(title);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(24));
