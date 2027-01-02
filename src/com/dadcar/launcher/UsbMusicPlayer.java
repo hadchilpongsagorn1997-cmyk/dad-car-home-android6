@@ -69,6 +69,7 @@ public final class UsbMusicPlayer {
     private final Random random = new Random();
 
     private final List<Track> allTracks = new ArrayList<Track>();
+    private final List<Track> dedupedAllTracks = new ArrayList<Track>();
     private final List<Track> tracks = new ArrayList<Track>();
     private final List<String> folders = new ArrayList<String>();
     private int selectedSource = SOURCE_ALL;
@@ -116,7 +117,7 @@ public final class UsbMusicPlayer {
     }
 
     public int getAllTrackCount() {
-        return allTracks.size();
+        return dedupedAllTracks.size();
     }
 
     public int getInternalTrackCount() {
@@ -139,6 +140,51 @@ public final class UsbMusicPlayer {
         if (source == SOURCE_INTERNAL) return getInternalTrackCount();
         if (source == SOURCE_USB) return getUsbTrackCount();
         return getAllTrackCount();
+    }
+
+    private void rebuildDedupedAll() {
+        dedupedAllTracks.clear();
+        Set<String> seenKeys = new HashSet<String>();
+        // Pass 1: Prefer internal storage tracks first
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (!t.fromUsb) {
+                String key = t.title.trim().toLowerCase(Locale.US);
+                if (seenKeys.add(key)) {
+                    dedupedAllTracks.add(t);
+                }
+            }
+        }
+        // Pass 2: Add USB tracks only if title is not already present internally
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (t.fromUsb) {
+                String key = t.title.trim().toLowerCase(Locale.US);
+                if (seenKeys.add(key)) {
+                    dedupedAllTracks.add(t);
+                }
+            }
+        }
+        Collections.sort(dedupedAllTracks, new Comparator<Track>() {
+            @Override
+            public int compare(Track a, Track b) {
+                return a.title.compareToIgnoreCase(b.title);
+            }
+        });
+    }
+
+    private List<Track> activeSourceList() {
+        if (selectedSource == SOURCE_ALL) {
+            return dedupedAllTracks;
+        }
+        List<Track> list = new ArrayList<Track>();
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (matchesSource(t)) {
+                list.add(t);
+            }
+        }
+        return list;
     }
 
     public int getSelectedSource() {
@@ -170,10 +216,10 @@ public final class UsbMusicPlayer {
     }
 
     public int getFolderTrackCount(String folder) {
+        List<Track> base = activeSourceList();
         int count = 0;
-        for (int i = 0; i < allTracks.size(); i++) {
-            Track t = allTracks.get(i);
-            if (!matchesSource(t)) continue;
+        for (int i = 0; i < base.size(); i++) {
+            Track t = base.get(i);
             if (folder == null || folder.isEmpty() || folder.equals(t.folder)) {
                 count++;
             }
@@ -206,9 +252,9 @@ public final class UsbMusicPlayer {
     private void rebuildFoldersForSource() {
         folders.clear();
         Set<String> seenFolders = new HashSet<String>();
-        for (int i = 0; i < allTracks.size(); i++) {
-            Track t = allTracks.get(i);
-            if (!matchesSource(t)) continue;
+        List<Track> base = activeSourceList();
+        for (int i = 0; i < base.size(); i++) {
+            Track t = base.get(i);
             if (t.folder != null && !t.folder.isEmpty() && seenFolders.add(t.folder)) {
                 folders.add(t.folder);
             }
@@ -221,9 +267,9 @@ public final class UsbMusicPlayer {
 
     private void applyFolderFilter(String activePath) {
         tracks.clear();
-        for (int i = 0; i < allTracks.size(); i++) {
-            Track t = allTracks.get(i);
-            if (!matchesSource(t)) continue;
+        List<Track> base = activeSourceList();
+        for (int i = 0; i < base.size(); i++) {
+            Track t = base.get(i);
             if (selectedFolder.isEmpty() || selectedFolder.equals(t.folder)) {
                 tracks.add(t);
             }
@@ -335,6 +381,7 @@ public final class UsbMusicPlayer {
 
                         allTracks.clear();
                         allTracks.addAll(found);
+                        rebuildDedupedAll();
                         rebuildFoldersForSource();
                         applyFolderFilter(activePath);
 

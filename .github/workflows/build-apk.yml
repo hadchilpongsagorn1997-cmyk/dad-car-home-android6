@@ -42,9 +42,9 @@ jobs:
 
       - name: Generate OTA manifest (ota.json)
         run: |
-          APK="CarHome-DadCar-v1.6.3-android6+.apk"
-          VER_NAME="1.6.3"
-          VER_CODE=10
+          APK="CarHome-DadCar-v1.7.0-android6+.apk"
+          VER_NAME="1.7.0"
+          VER_CODE=12
           SHA=$(sha256sum "$APK" | awk '{print $1}')
           SIZE=$(stat -c%s "$APK")
           REPO="${{ github.repository }}"
@@ -56,7 +56,7 @@ jobs:
             "apkUrl": "https://github.com/${REPO}/releases/latest/download/${APK}",
             "sha256": "${SHA}",
             "sizeBytes": ${SIZE},
-            "notes": "- รวมคลังเพลงในเครื่อง + แฟลชไดรฟ์ USB ในปุ่มเดียว พร้อมแท็บ 'ทั้งหมด / ในเครื่อง / USB'\n- เปลี่ยนปุ่มตัด Bluetooth เป็น 'ตัด / สลับเครื่อง' เปิดหน้า BT เดิมทีเดียวจบ\n- หยุดสแกนหา Bluetooth อัตโนมัติใน 15 วิ ลดอาการเพลง BT สะดุด"
+            "notes": "- 2 ธีมใหม่สลับได้ในตั้งค่า: Sport HUD (ค่าเริ่มต้น) และ CarPlay เรียบหรู (+ เก็บธีมเดิมไว้ครบ)\n- เปลี่ยนสีธีมหน้าจอได้ 6 สี (เขียวมะนาว / ฟ้า / น้ำเงิน / ส้ม / แดง / ม่วง)\n- เปลี่ยนรูปหลานหลักเป็นธีมกลางคืนใหม่ 1000x600\n- คลังเพลงแท็บ 'ทั้งหมด' ตัดเพลงชื่อซ้ำออกอัตโนมัติ (ยึดในเครื่องก่อน)\n- ขยายนาฬิกาพักจอ + วันที่ไทยเต็มให้ใหญ่ชัดเต็มจอ"
           }
           EOF
           cat ota.json
@@ -65,15 +65,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.6.3"
-          APK="CarHome-DadCar-v1.6.3-android6+.apk"
+          TAG="v1.7.0"
+          APK="CarHome-DadCar-v1.7.0-android6+.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" ota.json --clobber
           else
             gh release create "$TAG" "$APK" ota.json \
               --latest \
-              --title "CarHome v1.6.3" \
-              --notes-file <(printf "อัปเดต v1.6.3: คลังเพลงรวมในเครื่อง + USB, ปุ่มตัด/สลับ BT ทีเดียวจบ, หยุดสแกน BT อัตโนมัติใน 15 วิ\n")
+              --title "CarHome v1.7.0" \
+              --notes-file <(printf "อัปเดตใหญ่ v1.7.0: 2 ธีมใหม่ (Sport HUD + CarPlay เรียบหรู), เปลี่ยนสีธีมได้ 6 สี, รูปหลานธีมกลางคืนใหม่, ตัดเพลงซ้ำในแท็บทั้งหมด, ขยายนาฬิกาพักจอเต็มตา\n")
           fi
 
       - name: Upload signed APK and OTA manifest artifacts
@@ -81,6 +81,6 @@ jobs:
         with:
           name: CarHome-DadCar-APK
           path: |
-            CarHome-DadCar-v1.6.3-android6+.apk
+            CarHome-DadCar-v1.7.0-android6+.apk
             ota.json
           if-no-files-found: error

@@ -75,7 +75,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6.3)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.7.0)");
         title.setTextColor(UiStyle.COLOR_TEXT_MAIN);
         FontCache.applyBold(title);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(24));
@@ -153,20 +153,36 @@ public class SettingsActivity extends Activity {
 
         int mode = Prefs.getGridMode(this);
         String modeLabel;
-        if (mode == Prefs.GRID_MODE_6) {
+        if (mode == Prefs.GRID_MODE_CARPLAY) {
+            modeLabel = "CarPlay เรียบหรู: การ์ดดำมุมโค้ง + แถบบน + แถบขวา 5 ปุ่ม";
+        } else if (mode == Prefs.GRID_MODE_HERO_4) {
+            modeLabel = "รูปหลานเต็มหน้า (แบบเดิม) + แถบเพลง 2 ชั้น + 4 ปุ่มล่าง";
+        } else if (mode == Prefs.GRID_MODE_6) {
             modeLabel = "6 ปุ่มใหญ่ (3×2): เพิ่มปุ่มแผนที่ และ AUX";
         } else if (mode == Prefs.GRID_MODE_4) {
-            modeLabel = "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / USB";
+            modeLabel = "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / คลังเพลง";
         } else {
-            modeLabel = "โชว์รูปหลานเต็มหน้า + แถบเพลง + 4 ปุ่มล่าง (แนะนำ)";
+            modeLabel = "Sport HUD (แนะนำ): กรอบเฉียงสปอร์ต + แถบขวา 4 ปุ่มยักษ์";
         }
 
         addSectionHeader("รูปแบบและฟีเจอร์หน้าจอ");
-        addRow("รูปแบบปุ่มหน้าหลัก", modeLabel, 0xFF38BDF8,
+        addRow("ธีมและรูปแบบหน้าจอหลัก", modeLabel, 0xFF38BDF8,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         showLayoutModeDialog();
+                    }
+                });
+
+        int accentIdx = Prefs.getAccentIndex(this);
+        int accentCol = Prefs.getAccentColor(this);
+        addRow("สีธีมหน้าจอ (Accent Color)",
+                Prefs.getAccentName(accentIdx) + " — ใช้กับธีม Sport HUD และ CarPlay",
+                accentCol,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showAccentColorDialog();
                     }
                 });
 
@@ -360,21 +376,41 @@ public class SettingsActivity extends Activity {
 
     private void showLayoutModeDialog() {
         final String[] options = {
-                "โชว์รูปหลานเต็มหน้า + แถบเพลง + 4 ปุ่มล่าง (แนะนำ)",
-                "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / USB",
+                "Sport HUD (กรอบเฉียงสปอร์ต + แถบขวา 4 ปุ่มยักษ์)",
+                "CarPlay เรียบหรู (การ์ดดำมุมโค้ง + แถบบน + 5 ปุ่มขวา)",
+                "รูปหลานเต็มหน้า (แบบเดิม) + แถบเพลง + 4 ปุ่มล่าง",
+                "4 ปุ่มยักษ์เต็มจอ (2×2): YouTube / วิทยุ / BT / คลังเพลง",
                 "6 ปุ่มใหญ่ (3×2): เพิ่มปุ่มแผนที่ และ AUX"
         };
         final int[] modes = {
+                Prefs.GRID_MODE_SPORT,
+                Prefs.GRID_MODE_CARPLAY,
                 Prefs.GRID_MODE_HERO_4,
                 Prefs.GRID_MODE_4,
                 Prefs.GRID_MODE_6
         };
         new AlertDialog.Builder(this)
-                .setTitle("เลือกรูปแบบปุ่มหน้าหลัก")
+                .setTitle("เลือกธีมและรูปแบบหน้าจอหลัก")
                 .setItems(options, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         Prefs.setGridMode(SettingsActivity.this, modes[which]);
+                        rebuildRows();
+                    }
+                })
+                .setNegativeButton("ยกเลิก", null)
+                .show();
+    }
+
+    private void showAccentColorDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("เลือกสีธีมหน้าจอ")
+                .setItems(Prefs.ACCENT_NAMES, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        Prefs.setAccentIndex(SettingsActivity.this, which);
+                        AppLoader.toast(SettingsActivity.this,
+                                "เปลี่ยนสีธีมเป็น " + Prefs.getAccentName(which));
                         rebuildRows();
                     }
                 })

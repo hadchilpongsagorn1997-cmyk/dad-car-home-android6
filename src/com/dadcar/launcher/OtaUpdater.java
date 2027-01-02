@@ -286,7 +286,7 @@ public final class OtaUpdater {
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(15000);
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6.3");
+            conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.7.0");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");

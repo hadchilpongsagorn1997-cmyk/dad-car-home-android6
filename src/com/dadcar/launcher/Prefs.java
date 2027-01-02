@@ -14,6 +14,7 @@ public final class Prefs {
     private static final String PREF_NAME = "car_home_prefs";
 
     public static final String KEY_GRID_MODE = "grid_mode";
+    public static final String KEY_ACCENT_THEME = "accent_theme";
     public static final String KEY_BG_MODE = "bg_mode";
     public static final String KEY_BG_DIM = "bg_dim";
     public static final String KEY_AUTO_NIGHT = "auto_night";
@@ -44,10 +45,30 @@ public final class Prefs {
             88500, 93000, 95000, 95500, 100500, 107000
     };
 
-    // Layout modes
-    public static final int GRID_MODE_HERO_4 = 0; // Default: kids photo + media bar + 4 bottom buttons
-    public static final int GRID_MODE_4 = 4;      // 2x2 giant buttons (YouTube, Radio, BT Music, USB Music)
-    public static final int GRID_MODE_6 = 6;      // 3x2 big buttons (adds Maps & AUX)
+    // Layout / Theme modes
+    public static final int GRID_MODE_HERO_4 = 0;  // Legacy: kids photo full + media bar + 4 bottom buttons
+    public static final int GRID_MODE_SPORT = 1;   // Default: Sport HUD beveled cockpit + 4 right giant buttons
+    public static final int GRID_MODE_CARPLAY = 2; // Clean CarPlay-style card + top bar + 5 right buttons
+    public static final int GRID_MODE_4 = 4;       // Legacy: 2x2 giant buttons
+    public static final int GRID_MODE_6 = 6;       // Legacy: 3x2 big buttons (adds Maps & AUX)
+
+    // 6 selectable accent colors for Sport HUD & CarPlay themes
+    public static final int[] ACCENT_COLORS = {
+            0xFFA3E635, // 0: Sport Lime
+            0xFF22D3EE, // 1: CarPlay Cyan
+            0xFF3B82F6, // 2: Electric Blue
+            0xFFF59E0B, // 3: Amber Gold
+            0xFFEF4444, // 4: Racing Red
+            0xFFA855F7  // 5: Neon Purple
+    };
+    public static final String[] ACCENT_NAMES = {
+            "เขียวมะนาวสปอร์ต (Lime)",
+            "ฟ้า CarPlay (Cyan)",
+            "น้ำเงิน (Blue)",
+            "ส้มอำพัน (Amber)",
+            "แดงสปอร์ต (Red)",
+            "ม่วงนีออน (Purple)"
+    };
 
     // Background modes
     public static final int BG_MODE_KIDS = 0;   // Default: embedded res/drawable-nodpi/bg_kids.jpg
@@ -146,19 +167,49 @@ public final class Prefs {
     }
 
     public static int getGridMode(Context ctx) {
-        int mode = sp(ctx).getInt(KEY_GRID_MODE, GRID_MODE_HERO_4);
-        if (mode == GRID_MODE_4 || mode == GRID_MODE_6) {
+        int mode = sp(ctx).getInt(KEY_GRID_MODE, GRID_MODE_SPORT);
+        if (mode == GRID_MODE_HERO_4 || mode == GRID_MODE_SPORT || mode == GRID_MODE_CARPLAY
+                || mode == GRID_MODE_4 || mode == GRID_MODE_6) {
             return mode;
         }
-        return GRID_MODE_HERO_4;
+        return GRID_MODE_SPORT;
     }
 
     public static void setGridMode(Context ctx, int mode) {
-        int safe = GRID_MODE_HERO_4;
-        if (mode == GRID_MODE_4 || mode == GRID_MODE_6) {
+        int safe = GRID_MODE_SPORT;
+        if (mode == GRID_MODE_HERO_4 || mode == GRID_MODE_SPORT || mode == GRID_MODE_CARPLAY
+                || mode == GRID_MODE_4 || mode == GRID_MODE_6) {
             safe = mode;
         }
         sp(ctx).edit().putInt(KEY_GRID_MODE, safe).apply();
+    }
+
+    public static int getAccentIndex(Context ctx) {
+        int idx = sp(ctx).getInt(KEY_ACCENT_THEME, 0);
+        if (idx < 0 || idx >= ACCENT_COLORS.length) return 0;
+        return idx;
+    }
+
+    public static void setAccentIndex(Context ctx, int idx) {
+        int safe = (idx >= 0 && idx < ACCENT_COLORS.length) ? idx : 0;
+        sp(ctx).edit().putInt(KEY_ACCENT_THEME, safe).apply();
+    }
+
+    public static int getAccentColor(Context ctx) {
+        return ACCENT_COLORS[getAccentIndex(ctx)];
+    }
+
+    public static String getAccentName(int idx) {
+        int safe = (idx >= 0 && idx < ACCENT_NAMES.length) ? idx : 0;
+        return ACCENT_NAMES[safe];
+    }
+
+    public static int getAccentContrastText(int accentColor) {
+        int r = (accentColor >>> 16) & 0xFF;
+        int g = (accentColor >>> 8) & 0xFF;
+        int b = accentColor & 0xFF;
+        double lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+        return (lum > 0.56) ? 0xFF0A0E12 : 0xFFFFFFFF;
     }
 
     public static int getBgMode(Context ctx) {
