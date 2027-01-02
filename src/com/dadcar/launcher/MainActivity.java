@@ -137,10 +137,13 @@ public class MainActivity extends Activity {
     private FrameLayout appDrawerOverlay;
     private LinearLayout appDrawerGridContainer;
 
-    // Built-in USB Music Overlay
+    // Built-in Music Library Overlay (Internal + USB)
     private FrameLayout usbOverlay;
     private TextView usbHeaderTitle;
     private TextView usbShuffleBtn;
+    private TextView usbTabAll;
+    private TextView usbTabInternal;
+    private TextView usbTabUsb;
     private HorizontalScrollView usbFolderScroll;
     private LinearLayout usbFolderBar;
     private TextView usbEmptyText;
@@ -167,18 +170,18 @@ public class MainActivity extends Activity {
     private BtDeviceAdapter btAdapter;
     private final List<FytBridge.BtDevice> btDevicesView = new ArrayList<FytBridge.BtDevice>();
     private boolean btScanning = false;
-    private boolean btPendingDisconnect = false;
     private boolean heroMediaBarMode = false;
 
-    private final Runnable btDisconnectTimeoutRunnable = new Runnable() {
+    private final Runnable btAutoStopScanRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!btPendingDisconnect) return;
-            btPendingDisconnect = false;
-            if (btCutBtn != null) btCutBtn.setText("ตัดการเชื่อมต่อ");
-            if (fytBridge != null && fytBridge.isBtConnected()) {
-                AppLoader.toast(MainActivity.this,
-                        "บอร์ดรุ่นนี้ตัดไม่ผ่าน กดปุ่ม 'หน้า BT เดิม' ด้านบนเพื่อตัด/สลับเครื่อง");
+            if (!btScanning) return;
+            btScanning = false;
+            if (fytBridge != null) {
+                fytBridge.btStopDiscovery();
+            }
+            if (btScanBtn != null) {
+                btScanBtn.setText("สแกนหา");
             }
         }
     };
@@ -284,9 +287,13 @@ public class MainActivity extends Activity {
                 if (usbAdapter != null) usbAdapter.notifyDataSetChanged();
                 if (usbHeaderTitle != null) {
                     String sel = usbPlayer.getSelectedFolder();
-                    String prefix = sel.isEmpty() ? "เพลงใน USB" : sel;
+                    int src = usbPlayer.getSelectedSource();
+                    String base = (src == UsbMusicPlayer.SOURCE_INTERNAL) ? "ในเครื่อง"
+                            : (src == UsbMusicPlayer.SOURCE_USB ? "USB" : "คลังเพลง");
+                    String prefix = sel.isEmpty() ? base : sel;
                     usbHeaderTitle.setText(prefix + " (" + tracks.size() + ")");
                 }
+                updateUsbSourceTabs();
                 rebuildUsbFolderChips();
                 if (usbEmptyText != null) {
                     usbEmptyText.setText(scanNote);
@@ -973,7 +980,7 @@ public class MainActivity extends Activity {
             addHeroTile(dock, tileBt, true, true, dockGap);
 
             tileUsb = buildDockTile(TileIconView.ICON_MUSIC, ACCENT_USB,
-                    "เพลง USB", dockH, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
+                    "คลังเพลง", dockH, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             openUsbMusic();
@@ -1047,7 +1054,7 @@ public class MainActivity extends Activity {
             addTileToRow(row2, tileBt, false, true);
 
             tileUsb = buildTile(TileIconView.ICON_MUSIC, ACCENT_USB,
-                    "เพลง USB", "เล่นไฟล์เพลง", true, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
+                    "คลังเพลง", "ในเครื่อง / USB", true, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             openUsbMusic();
@@ -1108,7 +1115,7 @@ public class MainActivity extends Activity {
             addTileToRow(row2, tileBt, false, true);
 
             tileUsb = buildTile(TileIconView.ICON_MUSIC, ACCENT_USB,
-                    "เพลง USB", "เล่นไฟล์เพลง", false, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
+                    "คลังเพลง", "ในเครื่อง / USB", false, hasPhoto, "usb".equals(activeSource), new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
                             openUsbMusic();
@@ -1720,7 +1727,9 @@ public class MainActivity extends Activity {
             sourceBadgeText.setBackgroundDrawable(UiStyle.makeStatusPillBg(ACCENT_BT, radius));
             sourceBadgeText.setVisibility(View.VISIBLE);
         } else if ("usb".equals(activeSource)) {
-            sourceBadgeText.setText("เพลง USB");
+            UsbMusicPlayer.Track cur = (usbPlayer != null) ? usbPlayer.getCurrentTrack() : null;
+            String lbl = (cur == null) ? "คลังเพลง" : (cur.fromUsb ? "เพลง USB" : "ในเครื่อง");
+            sourceBadgeText.setText(lbl);
             sourceBadgeText.setTextColor(0xFFFCD34D);
             sourceBadgeText.setBackgroundDrawable(UiStyle.makeStatusPillBg(ACCENT_USB, radius));
             sourceBadgeText.setVisibility(View.VISIBLE);
@@ -2012,9 +2021,12 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 if (fytBridge == null) return;
                 btScanning = !btScanning;
+                handler.removeCallbacks(btAutoStopScanRunnable);
                 if (btScanning) {
                     fytBridge.btStartDiscovery();
                     btScanBtn.setText("หยุดสแกน");
+                    // Auto-stop after 15s so 2.4 GHz radio stops interfering with A2DP audio
+                    handler.postDelayed(btAutoStopScanRunnable, 15000L);
                 } else {
                     fytBridge.btStopDiscovery();
                     btScanBtn.setText("สแกนหา");
@@ -2083,9 +2095,6 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (fytBridge == null) return;
-                btPendingDisconnect = false;
-                handler.removeCallbacks(btDisconnectTimeoutRunnable);
-                if (btCutBtn != null) btCutBtn.setText("ตัดการเชื่อมต่อ");
                 fytBridge.btReconnect();
                 AppLoader.toast(MainActivity.this, "กำลังเชื่อมต่อมือถือล่าสุด...");
             }
@@ -2094,21 +2103,12 @@ public class MainActivity extends Activity {
         rcLp.rightMargin = gap;
         statusCard.addView(btReconnectBtn, rcLp);
 
-        btCutBtn = makeOverlayBtn("ตัดการเชื่อมต่อ", 0xFF7F1D1D, 0xFF991B1B, 0xFFFCA5A5, hdrH);
+        btCutBtn = makeOverlayBtn("ตัด / สลับเครื่อง", 0xFF991B1B, 0xFFB91C1C, 0xFFFCA5A5, hdrH);
         btCutBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (fytBridge == null) return;
-                if (!fytBridge.isBtConnected()) {
-                    AppLoader.toast(MainActivity.this, "ไม่ได้เชื่อมต่ออยู่แล้ว");
-                    return;
-                }
-                btPendingDisconnect = true;
-                btCutBtn.setText("กำลังตัด...");
-                fytBridge.btDisconnect();
-                AppLoader.toast(MainActivity.this, "กำลังส่งคำสั่งตัดการเชื่อมต่อ...");
-                handler.removeCallbacks(btDisconnectTimeoutRunnable);
-                handler.postDelayed(btDisconnectTimeoutRunnable, 2500L);
+                hideBtOverlay();
+                AppLoader.launchBluetoothPairing(MainActivity.this);
             }
         });
         statusCard.addView(btCutBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH));
@@ -2122,7 +2122,7 @@ public class MainActivity extends Activity {
         col.addView(body, bodyLp);
 
         btEmptyText = new TextView(this);
-        btEmptyText.setText("ยังไม่มีรายชื่อมือถือที่บันทึกไว้\nกด 'สแกนหา' หรือเปิดหน้า BT เดิมเพื่อจับคู่ครั้งแรก");
+        btEmptyText.setText("ต่อมือถือเครื่องใหม่: เปิด Bluetooth บนมือถือแล้วเลือกชื่อจอรถด้านบน\nหรือกด 'ตัด / สลับเครื่อง' เพื่อจัดการในหน้า Bluetooth เดิม");
         btEmptyText.setTextColor(UiStyle.COLOR_TEXT_SUB);
         FontCache.applyMedium(btEmptyText);
         btEmptyText.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(16f, screenH * 0.040f));
@@ -2167,10 +2167,12 @@ public class MainActivity extends Activity {
     }
 
     private void hideBtOverlay() {
+        handler.removeCallbacks(btAutoStopScanRunnable);
         if (btScanning && fytBridge != null) {
             fytBridge.btStopDiscovery();
         }
         btScanning = false;
+        if (btScanBtn != null) btScanBtn.setText("สแกนหา");
         if (btOverlay != null) btOverlay.setVisibility(View.GONE);
     }
 
@@ -2179,13 +2181,6 @@ public class MainActivity extends Activity {
         String phone = (fytBridge != null) ? fytBridge.getBtPhoneName() : "";
         boolean conn = (fytBridge != null) && fytBridge.isBtConnected();
         boolean linking = (fytBridge != null) && fytBridge.isBtLinking();
-
-        if (!conn && btPendingDisconnect) {
-            btPendingDisconnect = false;
-            handler.removeCallbacks(btDisconnectTimeoutRunnable);
-            if (btCutBtn != null) btCutBtn.setText("ตัดการเชื่อมต่อ");
-            AppLoader.toast(this, "ตัดการเชื่อมต่อ Bluetooth สำเร็จ!");
-        }
 
         if (conn) {
             btPhoneStatusText.setText("● เชื่อมต่ออยู่: " + (phone.isEmpty() ? "อุปกรณ์ Bluetooth" : phone));
@@ -2297,7 +2292,7 @@ public class MainActivity extends Activity {
         int hdrH = Math.max(52, Math.round(screenH * 0.125f));
 
         usbHeaderTitle = new TextView(this);
-        usbHeaderTitle.setText("เพลงใน USB");
+        usbHeaderTitle.setText("คลังเพลง");
         usbHeaderTitle.setTextColor(0xFFFCD34D);
         FontCache.applyBold(usbHeaderTitle);
         usbHeaderTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, hdrH * 0.36f);
@@ -2366,6 +2361,30 @@ public class MainActivity extends Activity {
         hdr.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnH));
         col.addView(hdr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, hdrH));
 
+        // 3-tab source bar: ทั้งหมด / ในเครื่อง / USB
+        LinearLayout sourceBar = new LinearLayout(this);
+        sourceBar.setOrientation(LinearLayout.HORIZONTAL);
+        int tabH = Math.max(40, Math.round(screenH * 0.095f));
+        LinearLayout.LayoutParams srcBarLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, tabH);
+        srcBarLp.topMargin = gap;
+
+        usbTabAll = makeSourceTab("ทั้งหมด (0)", UsbMusicPlayer.SOURCE_ALL);
+        sourceBar.addView(usbTabAll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+        usbTabInternal = makeSourceTab("ในเครื่อง (0)", UsbMusicPlayer.SOURCE_INTERNAL);
+        LinearLayout.LayoutParams tiLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        tiLp.leftMargin = gap;
+        sourceBar.addView(usbTabInternal, tiLp);
+
+        usbTabUsb = makeSourceTab("USB (0)", UsbMusicPlayer.SOURCE_USB);
+        LinearLayout.LayoutParams tuLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        tuLp.leftMargin = gap;
+        sourceBar.addView(usbTabUsb, tuLp);
+
+        col.addView(sourceBar, srcBarLp);
+        updateUsbSourceTabs();
+
         usbFolderScroll = new HorizontalScrollView(this);
         usbFolderScroll.setHorizontalScrollBarEnabled(false);
         usbFolderScroll.setVisibility(View.GONE);
@@ -2427,18 +2446,56 @@ public class MainActivity extends Activity {
         return btn;
     }
 
+    private TextView makeSourceTab(String label, final int source) {
+        TextView tab = new TextView(this);
+        tab.setText(label);
+        tab.setGravity(Gravity.CENTER);
+        FontCache.applyBold(tab);
+        tab.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14f, screenH * 0.032f));
+        tab.setSingleLine(true);
+        tab.setClickable(true);
+        tab.setFocusable(true);
+        tab.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (usbPlayer != null) {
+                    usbPlayer.setSelectedSource(source);
+                }
+            }
+        });
+        return tab;
+    }
+
+    private void updateUsbSourceTabs() {
+        if (usbPlayer == null || usbTabAll == null || usbTabInternal == null || usbTabUsb == null) return;
+        int cur = usbPlayer.getSelectedSource();
+        int rad = Math.round(screenH * 0.025f);
+
+        usbTabAll.setText("ทั้งหมด (" + usbPlayer.getAllTrackCount() + ")");
+        usbTabAll.setTextColor(cur == UsbMusicPlayer.SOURCE_ALL ? 0xFFFCD34D : UiStyle.COLOR_TEXT_SUB);
+        usbTabAll.setBackgroundDrawable(UiStyle.makeOverlayCard(cur == UsbMusicPlayer.SOURCE_ALL, ACCENT_USB, rad));
+
+        usbTabInternal.setText("ในเครื่อง (" + usbPlayer.getInternalTrackCount() + ")");
+        usbTabInternal.setTextColor(cur == UsbMusicPlayer.SOURCE_INTERNAL ? 0xFFFCD34D : UiStyle.COLOR_TEXT_SUB);
+        usbTabInternal.setBackgroundDrawable(UiStyle.makeOverlayCard(cur == UsbMusicPlayer.SOURCE_INTERNAL, ACCENT_USB, rad));
+
+        usbTabUsb.setText("USB (" + usbPlayer.getUsbTrackCount() + ")");
+        usbTabUsb.setTextColor(cur == UsbMusicPlayer.SOURCE_USB ? 0xFFFCD34D : UiStyle.COLOR_TEXT_SUB);
+        usbTabUsb.setBackgroundDrawable(UiStyle.makeOverlayCard(cur == UsbMusicPlayer.SOURCE_USB, ACCENT_USB, rad));
+    }
+
     private void rebuildUsbFolderChips() {
         if (usbFolderScroll == null || usbFolderBar == null || usbPlayer == null) return;
         usbFolderBar.removeAllViews();
         List<String> flds = usbPlayer.getFolders();
-        if (usbPlayer.getAllTrackCount() == 0 || flds.isEmpty()) {
+        if (usbPlayer.getSourceTrackCount(usbPlayer.getSelectedSource()) == 0 || flds.size() <= 1) {
             usbFolderScroll.setVisibility(View.GONE);
             return;
         }
         String selected = usbPlayer.getSelectedFolder();
         int chipGap = Math.max(6, Math.round(gap * 0.8f));
 
-        addFolderChip("ทั้งหมด (" + usbPlayer.getAllTrackCount() + ")", "", selected.isEmpty(), chipGap);
+        addFolderChip("ทุกโฟลเดอร์ (" + usbPlayer.getFolderTrackCount("") + ")", "", selected.isEmpty(), chipGap);
         for (int i = 0; i < flds.size(); i++) {
             String f = flds.get(i);
             int cnt = usbPlayer.getFolderTrackCount(f);
@@ -2562,7 +2619,7 @@ public class MainActivity extends Activity {
                 titleTv.setText(t.title);
                 subTv.setTextColor(UiStyle.COLOR_TEXT_MUTED);
             }
-            subTv.setText(t.folder);
+            subTv.setText((t.fromUsb ? "USB • " : "ในเครื่อง • ") + t.folder);
             return row;
         }
     }

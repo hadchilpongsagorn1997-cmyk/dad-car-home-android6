@@ -55,7 +55,7 @@ public final class WeatherFetcher {
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(10000);
                     conn.setRequestMethod("GET");
-                    conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6.2");
+                    conn.setRequestProperty("User-Agent", "CarHomeLauncher/1.6.3");
                     int code = conn.getResponseCode();
                     if (code != 200) return;
 

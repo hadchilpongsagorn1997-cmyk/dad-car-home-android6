@@ -75,7 +75,7 @@ public class SettingsActivity extends Activity {
         int hdrH = px(58);
 
         TextView title = new TextView(this);
-        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6.2)");
+        title.setText("ตั้งค่าหน้าโฮมรถ (v1.6.3)");
         title.setTextColor(UiStyle.COLOR_TEXT_MAIN);
         FontCache.applyBold(title);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(24));
@@ -233,7 +233,7 @@ public class SettingsActivity extends Activity {
                 });
 
         boolean usbAuto = Prefs.isUsbAutoResume(this);
-        addRow("เล่นเพลง USB ต่ออัตโนมัติตอนเปิดรถ",
+        addRow("เล่นเพลงต่ออัตโนมัติตอนเปิดรถ (ในเครื่อง / USB)",
                 usbAuto ? "เปิดอยู่: จำเพลงและนาทีที่ฟังค้างไว้ สตาร์ทรถแล้วเล่นต่อเอง"
                         : "ปิดอยู่: เปิดมาเงียบๆ กดเลือกเพลงเอง",
                 0xFFFBBF24,
@@ -303,7 +303,7 @@ public class SettingsActivity extends Activity {
                 });
 
         boolean builtinUsb = Prefs.isBuiltinUsbPlayer(this);
-        addRow("ตัวเล่นเพลง USB",
+        addRow("ตัวเล่นคลังเพลง (ในเครื่อง / USB)",
                 builtinUsb ? "ใช้ตัวเล่นในแอปนี้ (เปิดรายชื่อเพลง ไม่เด้งหน้าฟ้า)"
                         : "เปิดแอปเครื่องเล่นเพลงเดิมของจอ",
                 0xFFFBBF24,

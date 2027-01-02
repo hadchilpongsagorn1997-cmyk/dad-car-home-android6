@@ -46,8 +46,8 @@ mkdir -p "$BUILD_OUT/res_flat" "$BUILD_OUT/gen" "$BUILD_OUT/classes" "$BUILD_OUT
     --java "$BUILD_OUT/gen" \
     --min-sdk-version 23 \
     --target-sdk-version 33 \
-    --version-code 9 \
-    --version-name "1.6.2" \
+    --version-code 10 \
+    --version-name "1.6.3" \
     --auto-add-overlay \
     -A "$ROOT_DIR/assets" \
     "$BUILD_OUT/res_flat/resources.zip"
@@ -96,7 +96,7 @@ else
     SIGN_ALIAS_ARGS=(--ks-key-alias carhome --key-pass pass:carhome123)
 fi
 
-FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.6.2-android6+.apk"
+FINAL_APK="$ROOT_DIR/CarHome-DadCar-v1.6.3-android6+.apk"
 "$BUILD_TOOLS/apksigner" sign \
     --ks "$KEYSTORE" \
     --ks-pass pass:carhome123 \

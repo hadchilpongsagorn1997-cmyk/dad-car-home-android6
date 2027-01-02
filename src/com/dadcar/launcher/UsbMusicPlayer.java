@@ -18,21 +18,27 @@ import java.util.Random;
 import java.util.Set;
 
 /**
- * Lightweight built-in USB Music Player (pure Android MediaPlayer, zero external deps).
- * Scans FYT Sofia 3GR USB mount paths on a background thread and plays continuously
- * over the grandchildren home screen without launching the stock blue music app.
+ * Lightweight built-in Music Library Player (pure Android MediaPlayer, zero external deps).
+ * Scans BOTH FYT Sofia 3GR USB mount paths AND internal storage simultaneously so users
+ * can switch between All / Internal / USB + folder chips without launching stock blue apps.
  */
 public final class UsbMusicPlayer {
+
+    public static final int SOURCE_ALL = 0;
+    public static final int SOURCE_INTERNAL = 1;
+    public static final int SOURCE_USB = 2;
 
     public static final class Track {
         public final String path;
         public final String title;
         public final String folder;
+        public final boolean fromUsb;
 
-        public Track(String path, String title, String folder) {
+        public Track(String path, String title, String folder, boolean fromUsb) {
             this.path = path;
             this.title = title;
             this.folder = folder;
+            this.fromUsb = fromUsb;
         }
     }
 
@@ -65,6 +71,7 @@ public final class UsbMusicPlayer {
     private final List<Track> allTracks = new ArrayList<Track>();
     private final List<Track> tracks = new ArrayList<Track>();
     private final List<String> folders = new ArrayList<String>();
+    private int selectedSource = SOURCE_ALL;
     private String selectedFolder = ""; // "" = all folders
     private MediaPlayer player;
     private int currentIndex = -1;
@@ -112,11 +119,62 @@ public final class UsbMusicPlayer {
         return allTracks.size();
     }
 
-    public int getFolderTrackCount(String folder) {
-        if (folder == null || folder.isEmpty()) return allTracks.size();
+    public int getInternalTrackCount() {
         int count = 0;
         for (int i = 0; i < allTracks.size(); i++) {
-            if (folder.equals(allTracks.get(i).folder)) {
+            if (!allTracks.get(i).fromUsb) count++;
+        }
+        return count;
+    }
+
+    public int getUsbTrackCount() {
+        int count = 0;
+        for (int i = 0; i < allTracks.size(); i++) {
+            if (allTracks.get(i).fromUsb) count++;
+        }
+        return count;
+    }
+
+    public int getSourceTrackCount(int source) {
+        if (source == SOURCE_INTERNAL) return getInternalTrackCount();
+        if (source == SOURCE_USB) return getUsbTrackCount();
+        return getAllTrackCount();
+    }
+
+    public int getSelectedSource() {
+        return selectedSource;
+    }
+
+    public void setSelectedSource(int source) {
+        int safe = (source == SOURCE_INTERNAL || source == SOURCE_USB) ? source : SOURCE_ALL;
+        if (safe == selectedSource) return;
+        String activePath = (getCurrentTrack() != null)
+                ? getCurrentTrack().path
+                : Prefs.getUsbLastPath(appCtx);
+        selectedSource = safe;
+        rebuildFoldersForSource();
+        applyFolderFilter(activePath);
+        if (listener != null) {
+            String note = tracks.isEmpty()
+                    ? (selectedSource == SOURCE_USB ? "ไม่พบเพลงในแฟลชไดรฟ์ USB"
+                            : (selectedSource == SOURCE_INTERNAL ? "ไม่พบเพลงในเครื่อง" : "ไม่พบไฟล์เพลง"))
+                    : ("พบเพลง " + tracks.size() + " เพลง");
+            listener.onTracksScanned(tracks, note);
+        }
+    }
+
+    private boolean matchesSource(Track t) {
+        if (selectedSource == SOURCE_INTERNAL) return !t.fromUsb;
+        if (selectedSource == SOURCE_USB) return t.fromUsb;
+        return true;
+    }
+
+    public int getFolderTrackCount(String folder) {
+        int count = 0;
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (!matchesSource(t)) continue;
+            if (folder == null || folder.isEmpty() || folder.equals(t.folder)) {
                 count++;
             }
         }
@@ -145,10 +203,27 @@ public final class UsbMusicPlayer {
         }
     }
 
+    private void rebuildFoldersForSource() {
+        folders.clear();
+        Set<String> seenFolders = new HashSet<String>();
+        for (int i = 0; i < allTracks.size(); i++) {
+            Track t = allTracks.get(i);
+            if (!matchesSource(t)) continue;
+            if (t.folder != null && !t.folder.isEmpty() && seenFolders.add(t.folder)) {
+                folders.add(t.folder);
+            }
+        }
+        Collections.sort(folders, String.CASE_INSENSITIVE_ORDER);
+        if (!selectedFolder.isEmpty() && !seenFolders.contains(selectedFolder)) {
+            selectedFolder = "";
+        }
+    }
+
     private void applyFolderFilter(String activePath) {
         tracks.clear();
         for (int i = 0; i < allTracks.size(); i++) {
             Track t = allTracks.get(i);
+            if (!matchesSource(t)) continue;
             if (selectedFolder.isEmpty() || selectedFolder.equals(t.folder)) {
                 tracks.add(t);
             }
@@ -200,31 +275,35 @@ public final class UsbMusicPlayer {
             public void run() {
                 final List<Track> found = new ArrayList<Track>();
                 final Set<String> seenPaths = new HashSet<String>();
-                boolean fromUsb = false;
 
+                // 1. Scan all FYT USB / SD mount points
                 for (int i = 0; i < USB_ROOTS.length; i++) {
                     File root = new File(USB_ROOTS[i]);
                     if (!root.exists() || !root.isDirectory()) continue;
                     scanDir(root, seenPaths, found, 0, true);
                 }
-                if (!found.isEmpty()) {
-                    fromUsb = true;
-                } else {
-                    // Fallback: device Music folder if no USB mount was readable
-                    try {
-                        File musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
-                        if (musicDir != null && musicDir.exists() && musicDir.isDirectory()) {
-                            scanDir(musicDir, seenPaths, found, 0, false);
-                        }
-                    } catch (Throwable ignored) {
+
+                // 2. Always scan internal storage (Music, Download, root) too!
+                try {
+                    File musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC);
+                    if (musicDir != null && musicDir.exists() && musicDir.isDirectory()) {
+                        scanDir(musicDir, seenPaths, found, 0, false);
                     }
-                    try {
-                        File sdDir = Environment.getExternalStorageDirectory();
-                        if (sdDir != null && sdDir.exists() && sdDir.isDirectory()) {
-                            scanDir(sdDir, seenPaths, found, 0, false);
-                        }
-                    } catch (Throwable ignored) {
+                } catch (Throwable ignored) {
+                }
+                try {
+                    File dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (dlDir != null && dlDir.exists() && dlDir.isDirectory()) {
+                        scanDir(dlDir, seenPaths, found, 0, false);
                     }
+                } catch (Throwable ignored) {
+                }
+                try {
+                    File sdDir = Environment.getExternalStorageDirectory();
+                    if (sdDir != null && sdDir.exists() && sdDir.isDirectory()) {
+                        scanDir(sdDir, seenPaths, found, 0, false);
+                    }
+                } catch (Throwable ignored) {
                 }
 
                 Collections.sort(found, new Comparator<Track>() {
@@ -234,10 +313,16 @@ public final class UsbMusicPlayer {
                     }
                 });
 
+                int intCnt = 0;
+                int usbCnt = 0;
+                for (int i = 0; i < found.size(); i++) {
+                    if (found.get(i).fromUsb) usbCnt++;
+                    else intCnt++;
+                }
+
                 final String note = found.isEmpty()
-                        ? "ไม่พบไฟล์เพลงในแฟลชไดรฟ์ ลองกด สแกนใหม่"
-                        : (fromUsb ? "พบเพลงใน USB " + found.size() + " เพลง"
-                                   : "พบเพลงในเครื่อง " + found.size() + " เพลง");
+                        ? "ไม่พบไฟล์เพลงในเครื่องหรือแฟลชไดรฟ์ ลองกด สแกนใหม่"
+                        : ("พบเพลงทั้งหมด " + found.size() + " เพลง (ในเครื่อง " + intCnt + " • USB " + usbCnt + ")");
 
                 ui.post(new Runnable() {
                     @Override
@@ -250,21 +335,7 @@ public final class UsbMusicPlayer {
 
                         allTracks.clear();
                         allTracks.addAll(found);
-
-                        folders.clear();
-                        Set<String> seenFolders = new HashSet<String>();
-                        for (int i = 0; i < allTracks.size(); i++) {
-                            String fld = allTracks.get(i).folder;
-                            if (fld != null && !fld.isEmpty() && seenFolders.add(fld)) {
-                                folders.add(fld);
-                            }
-                        }
-                        Collections.sort(folders, String.CASE_INSENSITIVE_ORDER);
-
-                        if (!selectedFolder.isEmpty() && !seenFolders.contains(selectedFolder)) {
-                            selectedFolder = "";
-                        }
-
+                        rebuildFoldersForSource();
                         applyFolderFilter(activePath);
 
                         if (listener != null) {
@@ -294,7 +365,13 @@ public final class UsbMusicPlayer {
 
             if (f.isDirectory()) {
                 String low = name.toLowerCase(Locale.US);
-                if (low.equals("lost.dir") || low.equals("android") || low.equals("system volume information")) {
+                if (low.equals("lost.dir") || low.equals("android")
+                        || low.equals("system volume information")
+                        || low.equals("ringtones") || low.equals("notifications")
+                        || low.equals("alarms") || low.equals("podcasts")
+                        || low.equals("dcim") || low.equals("tencent")
+                        || low.equals("screenshots") || low.equals("subtitles")
+                        || low.equals("cache") || low.equals(".thumbnails")) {
                     continue;
                 }
                 if (isUsbRoot && depth == 0 && dir.getAbsolutePath().equals("/storage")) {
@@ -315,8 +392,9 @@ public final class UsbMusicPlayer {
 
                 String title = stripExtension(name);
                 File parent = f.getParentFile();
-                String folder = (parent != null && parent.getName() != null) ? parent.getName() : "USB";
-                out.add(new Track(canon, title, folder));
+                String folder = (parent != null && parent.getName() != null)
+                        ? parent.getName() : (isUsbRoot ? "USB" : "ในเครื่อง");
+                out.add(new Track(canon, title, folder, isUsbRoot));
                 if (out.size() >= 1000) return;
             }
         }
@@ -407,8 +485,10 @@ public final class UsbMusicPlayer {
                 break;
             }
         }
-        if (matchIdx < 0 && !selectedFolder.isEmpty()) {
+        if (matchIdx < 0 && (selectedSource != SOURCE_ALL || !selectedFolder.isEmpty())) {
+            selectedSource = SOURCE_ALL;
             selectedFolder = "";
+            rebuildFoldersForSource();
             applyFolderFilter(lastPath);
             matchIdx = currentIndex;
         }
