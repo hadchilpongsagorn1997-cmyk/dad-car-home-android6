@@ -1063,7 +1063,7 @@ public class MainActivity extends Activity {
         rLp.leftMargin = pad;
         dockRow.addView(tileRadio, rLp);
 
-        tileBt = buildSportDockTile(TileIconView.ICON_BLUETOOTH, 0xFFFFFFFF, "เพลง BT", "bt".equals(activeSource), dockH,
+        tileBt = buildSportDockTile(TileIconView.ICON_BLUETOOTH, "เพลง BT", 0xFFFFFFFF, "bt".equals(activeSource), dockH,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -1080,7 +1080,7 @@ public class MainActivity extends Activity {
         bLp.leftMargin = pad;
         dockRow.addView(tileBt, bLp);
 
-        tileUsb = buildSportDockTile(TileIconView.ICON_MUSIC, 0xFFFFFFFF, "คลังเพลง", "usb".equals(activeSource), dockH,
+        tileUsb = buildSportDockTile(TileIconView.ICON_MUSIC, "คลังเพลง", 0xFFFFFFFF, "usb".equals(activeSource), dockH,
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
